@@ -1,0 +1,77 @@
+%YAML 1.1
+---
+# Overrides on top of the image's stock suricata.yaml (passed with --include).
+vars:
+  address-groups:
+    HOME_NET: "any"        # a honeypot has no "inside": match everything
+    EXTERNAL_NET: "any"
+    HTTP_SERVERS: "any"
+    SMTP_SERVERS: "any"
+    SQL_SERVERS: "any"
+    DNS_SERVERS: "any"
+    TELNET_SERVERS: "any"
+    AIM_SERVERS: "any"
+    DC_SERVERS: "any"
+    DNP3_SERVER: "any"
+    DNP3_CLIENT: "any"
+    MODBUS_CLIENT: "any"
+    MODBUS_SERVER: "any"
+    ENIP_CLIENT: "any"
+    ENIP_SERVER: "any"
+  port-groups:
+    HTTP_PORTS: "[1:65534]"  # attackers speak HTTP to every port here ("any" breaks rules that negate it)
+    SHELLCODE_PORTS: "any"
+    ORACLE_PORTS: 1521
+    SSH_PORTS: "[22,2222]"
+    DNP3_PORTS: 20000
+    MODBUS_PORTS: 502
+    FILE_DATA_PORTS: "any"
+    FTP_PORTS: 21
+    GENEVE_PORTS: 6081
+    VXLAN_PORTS: 4789
+    TEREDO_PORTS: 3544
+    SIP_PORTS: "[5060,5061]"
+
+af-packet:
+  - interface: eth0          # replaced with the real uplink via --set
+    cluster-id: 99
+    cluster-type: cluster_flow
+  - interface: docker0
+    cluster-id: 98
+    cluster-type: cluster_flow
+    # Only connections a decoy *initiates*: SYN without ACK, DNS queries, pings. All of it is blocked; seeing any is the alarm.
+    bpf-filter: "src net 172.30.0.0/24 and ((tcp[13] & 0x12 = 2) or udp dst port 53 or icmp[0] = 8)"
+
+default-rule-path: /var/lib/suricata/rules
+rule-files:
+  - suricata.rules
+  - /hp/local.rules
+
+outputs:
+  - eve-log:
+      enabled: yes
+      filetype: regular
+      filename: eve.json
+      rotate-interval: day
+      types:
+        - alert: {payload: yes, payload-printable: yes, metadata: yes}
+        - anomaly: {enabled: yes}
+        - http: {extended: yes}
+        - dns
+        - tls: {extended: yes}
+        - files: {force-magic: yes, force-hash: [sha256]}
+        - smtp
+        - ftp
+        - rdp
+        - smb
+        - ssh
+        - mqtt
+        - snmp
+        - sip
+        - flow
+  - pcap-log:               # rolling full capture, 2 GB ring, stays on the sensor (hpctl pcap)
+      enabled: yes
+      filename: log.pcap
+      limit: 100mb
+      max-files: 20
+      mode: normal

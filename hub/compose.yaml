@@ -1,0 +1,47 @@
+# Hub: LGTM + ingest gateway + analyzer. Only alloy:4317 (mTLS) faces the internet.
+# Image tags are pinned to known-good versions; bump deliberately.
+services:
+  alloy:
+    image: grafana/alloy:v1.23.0
+    restart: unless-stopped
+    command: run --server.http.listen-addr=127.0.0.1:12345 --storage.path=/var/lib/alloy/data /etc/alloy/config.alloy
+    ports: ["4317:4317"]
+    volumes:
+      - ./alloy/config.alloy:/etc/alloy/config.alloy:ro
+      - ./certs:/certs:ro
+  loki:
+    image: grafana/loki:3.7.11
+    restart: unless-stopped
+    command: -config.file=/etc/loki/loki.yaml
+    ports: ["127.0.0.1:3100:3100"]
+    volumes: ["./loki.yaml:/etc/loki/loki.yaml:ro", "loki:/loki"]
+  mimir:
+    image: grafana/mimir:3.2.7
+    restart: unless-stopped
+    command: -config.file=/etc/mimir.yaml -target=all
+    ports: ["127.0.0.1:9009:9009"]
+    volumes: ["./mimir.yaml:/etc/mimir.yaml:ro", "mimir:/data"]
+  tempo:
+    image: grafana/tempo:3.1.2
+    restart: unless-stopped
+    user: "0"  # image user can't write a fresh named volume
+    command: -config.file=/etc/tempo.yaml
+    ports: ["127.0.0.1:3200:3200"]
+    volumes: ["./tempo.yaml:/etc/tempo.yaml:ro", "tempo:/var/tempo"]
+  grafana:
+    image: grafana/grafana:13.4.0
+    restart: unless-stopped
+    env_file: .env  # GF_SECURITY_ADMIN_PASSWORD, written by `hpctl ca-init`
+    ports: ["127.0.0.1:3000:3000"]  # reach via SSH tunnel
+    volumes:
+      - ./grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./grafana/dashboards:/var/lib/grafana/dashboards:ro
+      - grafana:/var/lib/grafana
+  analyzer:
+    build: ./analyzer
+    restart: unless-stopped
+    environment:
+      LEARN_HOURS: ${LEARN_HOURS:-24}
+      INTERVAL: ${ANALYZER_INTERVAL:-300}
+    volumes: ["analyzer:/data"]
+volumes: {loki: {}, mimir: {}, tempo: {}, grafana: {}, analyzer: {}}

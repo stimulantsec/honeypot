@@ -1,0 +1,292 @@
+#!/usr/bin/env python3
+"""Novelty detection over honeypot events.
+
+Ranks payloads unlike anything seen before and not matched by an IDS signature.
+Output is a triage queue of zero-day *candidates*; it confirms nothing by itself.
+"""
+import base64
+import hashlib
+import json
+import math
+import os
+import re
+import sqlite3
+import time
+import urllib.parse
+import urllib.request
+from collections import Counter, defaultdict
+
+import numpy as np
+from sklearn.cluster import DBSCAN
+from sklearn.ensemble import IsolationForest
+from sklearn.feature_extraction.text import HashingVectorizer
+
+LOKI = os.environ.get("LOKI", "http://loki:3100")
+MIMIR_OTLP = os.environ.get("MIMIR_OTLP", "http://mimir:9009/otlp/v1/metrics")
+TEMPO_OTLP = os.environ.get("TEMPO_OTLP", "http://tempo:4318/v1/traces")
+DB = os.environ.get("DB", "/data/analyzer.db")
+THRESHOLD = float(os.environ.get("NOVELTY_THRESHOLD", "0.5"))
+LEARN_S = float(os.environ.get("LEARN_HOURS", "24")) * 3600  # store only, emit nothing, while baselining
+INTERVAL = int(os.environ.get("INTERVAL", "300"))
+LAG_NS = 60 * 10**9      # let IDS alerts for a flow arrive before judging it
+CAMPAIGN_S = 3600        # window for the multi-sensor / multi-source boost
+EGRESS_SID = 9000001     # sensor/suricata/local.rules
+NS = 10**9
+
+# shortcut: brute-force similarity against every stored template, fine to ~100k; use an ANN index beyond that
+VEC = HashingVectorizer(analyzer="char", ngram_range=(3, 5), n_features=2**18, alternate_sign=False, lowercase=False)
+
+MASKS = [(re.compile(r"\b\d{1,3}(?:\.\d{1,3}){3}\b"), "<IP>"),
+         (re.compile(r"\b[0-9a-fA-F]{16,}\b"), "<HEX>"),
+         (re.compile(r"[A-Za-z0-9+/]{32,}={0,2}"), "<B64>"),
+         (re.compile(r"\d+"), "<N>")]
+FLAGS = {
+    "shell": re.compile(r"[;|`&]\s*(?:wget|curl|sh|bash|nc|busybox|chmod|tftp|python|perl)\b|\$\(|/bin/(?:ba)?sh"),
+    "lookup": re.compile(r"\$\{[^}]{0,200}[:}]"),
+    "traversal": re.compile(r"(?i)\.\./|%2e%2e|\.\.%2f|\.\.\\"),
+    "deserialize": re.compile(r"\xac\xed\x00\x05|rO0AB|O:\d+:\"|\x80[\x02-\x05].{0,40}reduce|ysoserial"),
+    "shellcode": re.compile(r"\x90{8,}|(?:%u[0-9a-fA-F]{4}){4,}|(?:\\x[0-9a-fA-F]{2}){8,}"),
+    "sqli": re.compile(r"(?i)union[\s+/*]+select|'\s*or\s+'?\d|sleep\(\d|benchmark\("),
+    "template": re.compile(r"\{\{.{1,200}\}\}|<%.{1,200}%>|#\{.{1,200}\}"),
+}
+# Only signatures naming a specific vulnerability or malware family make a payload "known". Generic ones
+# ("curl user agent", "wget in POST body") also fire on brand-new exploits, so they are shown but don't suppress.
+KNOWN_SIG = re.compile(r"CVE-\d{4}-\d+|^(?:ET|ETPRO|GPL) (?:EXPLOIT|EXPLOIT_KIT|MALWARE|WEB_SPECIFIC_APPS|WORM|TROJAN)\b")
+BORING_HEADERS = {"host", "user-agent", "accept", "accept-encoding", "accept-language", "connection",
+                  "content-length", "cache-control", "pragma", "upgrade-insecure-requests"}
+
+
+def flags(text):
+    return [k for k, rx in FLAGS.items() if rx.search(text)]
+
+
+def normalize(text):
+    """Payload -> template: drop routine HTTP headers, mask volatile tokens."""
+    head, sep, body = text.partition("\r\n\r\n")
+    lines = head.split("\r\n")
+    if re.match(r"[A-Z]+ \S+ HTTP/", lines[0]):
+        # Routine headers would make every HTTP request look alike; keep them only if weaponised.
+        lines = [re.sub(r" HTTP/[\d.]+$", "", lines[0])] + [l for l in lines[1:] if l.split(":")[0].lower() not in BORING_HEADERS or flags(l)]
+        text = "\r\n".join(lines) + sep + body
+    for rx, rep in MASKS:
+        text = rx.sub(rep, text)
+    return text[:4096]
+
+
+def features(text, port):
+    n = max(len(text), 1)
+    ent = -sum(c / n * math.log2(c / n) for c in Counter(text).values())
+    printable = sum(32 <= ord(c) < 127 for c in text) / n
+    f = flags(text)
+    return [math.log1p(n), ent, printable, math.log1p(port), float(port < 1024)] + [float(k in f) for k in FLAGS]
+
+
+def score(known_templates, known_feats, templates, feats):
+    """-> (novelty, anomaly, cluster) per new template. novelty = 1 - max cosine similarity to anything known (+ flags)."""
+    X = VEC.transform(templates)
+    novelty = np.ones(len(templates))
+    if known_templates:
+        novelty = 1 - (X @ VEC.transform(known_templates).T).max(axis=1).toarray().ravel()
+    # Exploit primitives count towards novelty: a known-looking request carrying one is still worth a look.
+    novelty = np.minimum(1, novelty + 0.15 * np.asarray(feats)[:, 5:].sum(axis=1))
+    anomaly = np.zeros(len(templates))
+    if len(known_feats) >= 50:
+        anomaly = -IsolationForest(random_state=0).fit(known_feats).score_samples(feats)
+    cluster = DBSCAN(eps=0.3, min_samples=1, metric="cosine").fit_predict(X)
+    return novelty, anomaly, cluster
+
+
+def priority(novelty, anomaly, n_sensors, n_ips, egress):
+    return round(float(novelty + 0.25 * anomaly + 0.5 * (n_sensors >= 2) + 0.5 * (n_ips >= 3)
+                       + 0.5 * egress), 3)
+
+
+# --- I/O ---------------------------------------------------------------------------------------
+
+def http(url, body=None):
+    req = urllib.request.Request(url, json.dumps(body).encode() if body is not None else None,
+                                 {"Content-Type": "application/json"})
+    with urllib.request.urlopen(req, timeout=60) as r:
+        return r.read()
+
+
+def loki_query(q, start, end):
+    """Yield (ts_ns, labels, parsed_json_line), oldest first, paging by timestamp."""
+    while start < end:
+        url = f"{LOKI}/loki/api/v1/query_range?" + urllib.parse.urlencode(
+            {"query": q, "start": start, "end": end, "limit": 5000, "direction": "forward"})
+        rows = sorted((int(ts), s["stream"], line) for s in json.loads(http(url))["data"]["result"]
+                      for ts, line in s["values"])
+        for ts, labels, line in rows:
+            try:
+                yield ts, labels, json.loads(line)
+            except ValueError:
+                pass
+        if len(rows) < 5000:
+            return
+        start = rows[-1][0] + 1
+
+
+def otlp_attrs(d):
+    return [{"key": k, "value": {"stringValue": str(v)}} for k, v in d.items() if v is not None]
+
+
+def push_traces(sessions):
+    """One trace per (sensor, source IP): what that attacker did, in order."""
+    spans_by_sensor = defaultdict(list)
+    for (sensor, ip), evs in sessions.items():
+        tid = trace_id(sensor, ip, evs[0]["start"])
+        root = hashlib.md5(tid.encode()).hexdigest()[:16]
+        t0, t1 = min(e["start"] for e in evs), max(e["end"] for e in evs)
+        spans_by_sensor[sensor].append({"traceId": tid, "spanId": root, "name": f"session {ip}", "kind": 2,
+                                        "startTimeUnixNano": str(t0), "endTimeUnixNano": str(t1),
+                                        "attributes": otlp_attrs({"src_ip": ip, "events": len(evs)})})
+        for i, e in enumerate(evs):
+            spans_by_sensor[sensor].append({
+                "traceId": tid, "spanId": hashlib.md5(f"{tid}{i}".encode()).hexdigest()[:16], "parentSpanId": root,
+                "name": e["name"], "kind": 2, "startTimeUnixNano": str(e["start"]), "endTimeUnixNano": str(e["end"]),
+                "attributes": otlp_attrs(e["attrs"])})
+    for sensor, spans in spans_by_sensor.items():
+        for i in range(0, len(spans), 2000):
+            http(TEMPO_OTLP, {"resourceSpans": [{
+                "resource": {"attributes": otlp_attrs({"service.name": "honeypot", "sensor": sensor})},
+                "scopeSpans": [{"spans": spans[i:i + 2000]}]}]})
+
+
+def trace_id(sensor, ip, start):
+    return hashlib.md5(f"{sensor}{ip}{start}".encode()).hexdigest()
+
+
+def push_metrics(now, values):
+    http(MIMIR_OTLP, {"resourceMetrics": [{
+        "resource": {"attributes": otlp_attrs({"service.name": "analyzer"})},
+        "scopeMetrics": [{"metrics": [
+            {"name": k, "gauge": {"dataPoints": [{"asDouble": float(v), "timeUnixNano": str(now)}]}}
+            for k, v in values.items()]}]}]})
+
+
+# --- one pass ----------------------------------------------------------------------------------
+
+def run_once(db, now=None):
+    now = now or time.time_ns()
+    meta = dict(db.execute("select k, v from meta"))
+    if "started" not in meta:
+        db.execute("insert into meta values ('started', ?)", (now,))
+        meta["started"] = now
+    learning = now - int(meta["started"]) < LEARN_S * NS
+    start, end = int(meta.get("last", now - 3600 * NS)), now - LAG_NS
+    if end <= start:
+        return 0
+
+    # IDS verdicts: which flows matched a real signature, which sensors saw a decoy try to phone out.
+    sig_hits, egress = defaultdict(set), set()
+    for _, lb, e in loki_query('{honeypot="suricata"} |= `"event_type":"alert"`', start - 300 * NS, now):
+        a = e.get("alert", {})
+        if a.get("signature_id") == EGRESS_SID:
+            egress.add(lb.get("sensor"))
+        else:
+            for ip, port in ((e.get("src_ip"), e.get("src_port")), (e.get("dest_ip"), e.get("dest_port"))):
+                sig_hits[(lb.get("sensor"), ip, port)].add(a.get("signature", ""))
+
+    groups, sessions, n_events = {}, defaultdict(list), 0
+    for ts, lb, e in loki_query('{honeypot=~"catchall|cowrie"}', start, end):
+        n_events += 1
+        sensor, ip = lb.get("sensor"), e.get("src_ip")
+        if lb.get("honeypot") == "catchall":
+            port, dur = e.get("dst_port", 0), int(e.get("duration", 0) * NS)
+            sessions[(sensor, ip)].append({"name": f"tcp/{port} {e.get('proto')}", "start": ts - dur, "end": ts,
+                                           "attrs": {"dst_port": port, "bytes": e.get("bytes"), "sha256": e.get("sha256"), "sni": e.get("sni")}})
+            if not e.get("bytes"):
+                continue  # bare port scan, no payload to judge
+            text = base64.b64decode(e["data"]).decode("latin-1")
+            sigs = sig_hits.get((sensor, ip, e.get("src_port")), set())
+        else:
+            ev = e.get("eventid", "")
+            sessions[(sensor, ip)].append({"name": ev, "start": ts, "end": ts + 10**6,
+                                           "attrs": {k: e.get(k) for k in ("session", "username", "password", "input", "url", "hassh")}})
+            if ev != "cowrie.command.input":
+                continue
+            text, port, sigs = e.get("input", ""), e.get("dst_port", 22), set()
+        tpl = normalize(text)
+        g = groups.setdefault(hashlib.sha256(tpl.encode("latin-1", "replace")).hexdigest()[:16], {
+            "template": tpl, "sample": text[:2048], "feats": features(text, port), "flags": flags(text),
+            "ports": set(), "sensors": set(), "ips": set(), "sigs": set(), "count": 0, "traces": []})
+        g["ports"].add(port); g["sensors"].add(sensor); g["ips"].add(ip); g["sigs"] |= sigs; g["count"] += 1
+        g["traces"].append(trace_id(sensor, ip, sessions[(sensor, ip)][0]["start"]))
+
+    known = {h: (first, set(json.loads(s)), set(json.loads(i)), nov, prio, sig) for h, first, s, i, nov, prio, sig in
+             db.execute("select hash, first_seen, sensors, ips, novelty, prio, has_sig from templates")}
+    hist = db.execute("select template, feats from templates").fetchall()
+    new = [h for h in groups if h not in known]
+    out = []
+
+    def known_sig(g):
+        return any(KNOWN_SIG.search(sig) for sig in g["sigs"])
+
+    def candidate(h, g, novelty, anomaly, prio, cluster=None):
+        return {"hash": h, "score": prio, "novelty": round(float(novelty), 3), "anomaly": round(float(anomaly), 3),
+                "flags": g["flags"], "ports": sorted(g["ports"]), "sensors": sorted(g["sensors"]), "ips": sorted(g["ips"]),
+                "count": g["count"], "cluster": cluster, "ids_signatures": sorted(g["sigs"]), "trace_ids": g["traces"][:3], "sample": g["sample"]}
+
+    if new:
+        nov, ano, clu = score([t for t, _ in hist], [json.loads(f) for _, f in hist],
+                              [groups[h]["template"] for h in new], [groups[h]["feats"] for h in new])
+        best = {}  # one candidate per cluster of near-identical variants
+        for h, n, a, c in zip(new, nov, ano, clu):
+            g = groups[h]
+            prio = priority(n, a, len(g["sensors"]), len(g["ips"]), bool(g["sensors"] & egress))
+            db.execute("insert into templates values (?,?,?,?,?,?,?,?,?)",
+                       (h, g["template"], json.dumps(g["feats"]), now, json.dumps(sorted(g["sensors"])),
+                        json.dumps(sorted(g["ips"])), float(n), prio, int(known_sig(g))))
+            if n >= THRESHOLD and not known_sig(g) and (c not in best or prio > best[c]["score"]):
+                best[c] = candidate(h, g, n, a, prio, f"{now}-{c}")
+        out = list(best.values())
+
+    # A recent candidate spreading to more sensors / sources is the emerging-campaign signal: re-emit, higher.
+    for h, g in groups.items():
+        if h in known:
+            first, sensors, ips, n, old_prio, has_sig = known[h]
+            g["sensors"] |= sensors; g["ips"] |= ips
+            if n >= THRESHOLD and not has_sig and now - first < CAMPAIGN_S * NS:
+                prio = priority(n, 0, len(g["sensors"]), len(g["ips"]), bool(g["sensors"] & egress))
+                if prio > old_prio:
+                    out.append(candidate(h, g, n, 0, prio))
+                    db.execute("update templates set prio=? where hash=?", (prio, h))
+            db.execute("update templates set sensors=?, ips=? where hash=?",
+                       (json.dumps(sorted(g["sensors"])), json.dumps(sorted(g["ips"])), h))
+
+    if learning:
+        out = []
+    if out:
+        out.sort(key=lambda c: -c["score"])
+        http(f"{LOKI}/loki/api/v1/push", {"streams": [{"stream": {"job": "novelty"},
+                                                      "values": [[str(now), json.dumps(c)] for c in out]}]})
+    if sessions:
+        push_traces(sessions)
+    push_metrics(now, {"honeypot_novelty_candidates": len(out),
+                       "honeypot_novelty_max_score": max((c["score"] for c in out), default=0),
+                       "honeypot_analyzer_events": n_events, "honeypot_analyzer_new_templates": len(new),
+                       "honeypot_analyzer_learning": int(learning)})
+    db.execute("insert or replace into meta values ('last', ?)", (end,))
+    db.commit()
+    print(f"events={n_events} templates_new={len(new)} candidates={len(out)} learning={learning}", flush=True)
+    return len(out)
+
+
+def open_db(path):
+    db = sqlite3.connect(path)
+    db.execute("create table if not exists meta (k text primary key, v)")
+    db.execute("create table if not exists templates (hash text primary key, template text, feats text, "
+               "first_seen int, sensors text, ips text, novelty real, prio real, has_sig int)")
+    return db
+
+
+if __name__ == "__main__":
+    db = open_db(DB)
+    while True:
+        try:
+            run_once(db)
+        except Exception as e:  # hub services restarting must not kill the loop
+            db.rollback()
+            print(f"run failed: {e!r}", flush=True)
+        time.sleep(INTERVAL)

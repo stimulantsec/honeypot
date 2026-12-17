@@ -1,0 +1,80 @@
+# Honeypot research platform
+
+Distributed honeypot for spotting emerging threats: sensors record everything inbound, a hub stores it
+in Loki/Grafana/Tempo/Mimir, and an analyzer ranks payloads that look like nothing seen before.
+
+```
+ internet ──► SENSOR (any Debian/Ubuntu box, N of them)      HUB (one box)
+              ├ cowrie     22,23           ┐ gVisor sandbox,  ├ alloy  :4317 OTLP, client cert required  ◄─ only public port
+              ├ dionaea    21,445,1433,…   │ no caps, ro fs,  ├ loki / mimir / tempo
+              ├ catchall   every other TCP ┘ egress dropped   ├ grafana (127.0.0.1:3000, use an SSH tunnel)
+              ├ suricata   IDS + rolling pcap                 └ analyzer (novelty scoring)
+              ├ fetcher    retrieves URLs decoys were told to download
+              └ alloy      ships logs + host metrics ──mTLS──►
+```
+
+## Use
+
+```sh
+./hpctl ca-init hub.example.com:4317        # once: private CA, hub cert, Grafana password (hub/.env)
+scp -r hub user@hub:honeypot-hub && ssh user@hub 'cd honeypot-hub && docker compose up -d --build'
+./hpctl deploy s1 root@203.0.113.10         # per sensor: cert, Docker, gVisor, firewall, decoys
+./hpctl deploy --all                        # push config changes to every sensor in ./inventory
+./hpctl status                              # events per sensor (run on the hub, or LOKI=http://tunnel)
+./hpctl samples s1 > samples.tar            # everything dropped on a sensor
+./hpctl pcap s1 > pcap.tar                  # its rolling packet capture (2 GB ring)
+./hpctl ssh s1 'sudo docker ps'
+```
+
+`deploy` assumes a **dedicated** box with passwordless sudo. It rewrites `/etc/docker/daemon.json`, moves
+sshd to port 64295 (`MGMT_PORT`) and allows that port only from the address you deployed from
+(`ADMIN_CIDR=1.2.3.0/24` to override — set it if your IP changes, or you lock yourself out).
+`KEEP_SSH=1` leaves sshd alone. `REQUIRE_GVISOR=1` fails instead of falling back to runc.
+
+The CA key stays in `./pki` on the operator machine. A stolen sensor cert can only push data; there is no
+revocation list, so to revoke one: new `pki/`, `ca-init`, redeploy.
+
+## What is recorded
+
+| Source | Data |
+|---|---|
+| suricata | flows, HTTP, DNS, TLS (JA3/JA4), SSH, SMB, files seen, ET Open alerts with payload; full pcap ring |
+| cowrie | credentials, commands, TTY logs, client fingerprints, uploads (SFTP/scp/redirects) |
+| dionaea | FTP/SMB/MSSQL/MySQL/MQTT/SIP sessions, credentials, binaries pushed over SMB etc. |
+| catchall | every connection to any other TCP port: first 64 KB (TLS decrypted), sha256; streams over 64 KB saved whole (32 MB each, 5 GB budget) |
+| fetcher | URLs from `wget`/`curl`/… commands sent to decoys, downloaded from the sensor and stored by sha256 (`{honeypot="malware"}`) |
+| egress alarm | any connection a decoy tries to start (all blocked) — `HONEYPOT EGRESS ATTEMPT` |
+
+Nothing stored is ever executed. The fetcher only talks to public addresses, pins the address it checked,
+caps size, and is rate-limited (3/h per host, 60/h total) so it cannot be aimed at third parties.
+Remove the `fetcher` service from `sensor/compose.yaml` if your network policy forbids contacting attacker hosts.
+
+## Novelty detection
+
+`hub/analyzer/analyzer.py`, every 5 min: payload → template (volatile tokens masked, routine HTTP headers dropped)
+→ similarity to every template seen before + exploit-primitive flags + IsolationForest on shape features.
+Payloads matched by a vulnerability-specific IDS signature are treated as known. What is left above the
+threshold goes to `{job="novelty"}` in Loki, ranked; the score rises when the same payload shows up on
+several sensors or sources within an hour, or the sensor also saw a decoy try to connect out.
+Each attacker session is also written to Tempo as a trace.
+
+These are **candidates for a human to triage**, not confirmed zero-days. For the first `LEARN_HOURS` (24) it
+only learns. Tune with `NOVELTY_THRESHOLD`.
+
+## Tests
+
+```sh
+(cd sensor/catchall && python3 test_catchall.py)
+(cd sensor/fetcher  && python3 test_fetcher.py)
+(cd hub/analyzer    && uv run --with scikit-learn==1.6.1 python3 test_analyzer.py)
+test/simulate.sh baseline <sensor-ip>...   # scanner noise
+test/simulate.sh attack   <sensor-ip>...   # known + invented exploits, shell session, drops
+```
+
+## Known limits
+
+- Passive-mode FTP uploads to dionaea fail: the data port lands on the catch-all. Logins and commands are still logged.
+- UDP: only dionaea's ports answer; Suricata still records all UDP.
+- No GeoIP/ASN enrichment, no hub HA, single-disk storage (see `shortcut:` comments for upgrade points).
+- gVisor comes from its apt repo, so sensors must be Debian/Ubuntu to get the sandbox.
+- `cowrie`/`suricata` images track `latest`; LGTM images are pinned to early-2025 versions.

@@ -1,0 +1,3 @@
+apiVersion: 1
+providers:
+  - {name: honeypot, folder: Honeypot, type: file, options: {path: /var/lib/grafana/dashboards}}

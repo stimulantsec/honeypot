@@ -1,0 +1,1 @@
+alert ip 172.30.0.0/24 any -> any any (msg:"HONEYPOT EGRESS ATTEMPT"; classtype:trojan-activity; priority:1; sid:9000001; rev:1;)

@@ -1,0 +1,32 @@
+// Ingest gateway: OTLP over mutual TLS in, fan out to Loki / Mimir / Tempo.
+otelcol.receiver.otlp "sensors" {
+  grpc {
+    endpoint          = "0.0.0.0:4317"
+    max_recv_msg_size = "32MiB"
+    tls {
+      cert_file      = "/certs/hub.crt"
+      key_file       = "/certs/hub.key"
+      client_ca_file = "/certs/ca.crt" // no valid client cert, no ingest
+    }
+  }
+  output {
+    logs    = [otelcol.exporter.otlphttp.loki.input]
+    metrics = [otelcol.exporter.otlphttp.mimir.input]
+    traces  = [otelcol.exporter.otlp.tempo.input]
+  }
+}
+
+otelcol.exporter.otlphttp "loki" {
+  client { endpoint = "http://loki:3100/otlp" }
+}
+
+otelcol.exporter.otlphttp "mimir" {
+  client { endpoint = "http://mimir:9009/otlp" }
+}
+
+otelcol.exporter.otlp "tempo" {
+  client {
+    endpoint = "tempo:4317"
+    tls { insecure = true }
+  }
+}

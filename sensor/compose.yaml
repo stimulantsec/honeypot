@@ -1,0 +1,99 @@
+# Sensor. Everything on the default bridge (docker0) is attacker-facing and untrusted:
+# gVisor sandbox, no capabilities, read-only rootfs, and firewall.sh drops all traffic it originates.
+# The default bridge is used on purpose: it has no embedded DNS resolver to tunnel through.
+name: honeypot
+x-decoy: &decoy
+  runtime: ${HP_RUNTIME:-runsc}
+  network_mode: bridge
+  restart: unless-stopped
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  read_only: true
+  pids_limit: 600
+  mem_limit: 768m
+  cpus: 1
+  tmpfs: [/tmp]
+  logging: {options: {max-size: 10m, max-file: "3"}}
+
+services:
+  cowrie:  # SSH + Telnet
+    <<: *decoy
+    image: cowrie/cowrie:latest
+    environment: {COWRIE_TELNET_ENABLED: "yes"}
+    ports: ["22:2222", "23:2223"]
+    volumes: ["cowrie:/cowrie/cowrie-git/var"]
+
+  dionaea-init:  # the image expects these to exist in its data dir; a fresh volume lacks them
+    image: alpine:3.25
+    network_mode: none
+    restart: "no"
+    command: sh -c "mkdir -p /v/dionaea && cd /v/dionaea && mkdir -p roots/ftp roots/tftp roots/www roots/upnp binaries bistreams rtp && chown -R 2000:2000 /v/dionaea"
+    volumes: ["dionaea:/v"]
+
+  dionaea:  # FTP, SMB, MSSQL, MySQL, MQTT, SIP, ... ; keeps uploaded binaries
+    <<: *decoy
+    image: dtagdevsec/dionaea:24.04.2
+    depends_on: {dionaea-init: {condition: service_completed_successfully}}
+    cap_add: [NET_BIND_SERVICE, SETUID, SETGID, CHOWN, DAC_OVERRIDE, FOWNER]  # its binary carries file capabilities; won't start without
+    ports: ["21:21", "42:42", "69:69/udp", "135:135", "445:445", "1433:1433", "1723:1723", "1883:1883",
+            "3306:3306", "5060:5060", "5060:5060/udp", "5061:5061", "27017:27017"]
+    volumes: ["dionaea:/opt/dionaea/var"]
+
+  catchall:  # every other TCP port (DNAT in firewall.sh)
+    <<: *decoy
+    build: {context: ./catchall, network: host}
+    ulimits: {nofile: 200000}
+    volumes: ["catchall:/log"]
+
+  fetcher:  # downloads what decoys were told to wget/curl, stores by sha256, never executes. Not on docker0: needs egress.
+    build: {context: ./fetcher, network: host}
+    network_mode: host
+    restart: unless-stopped
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    read_only: true
+    pids_limit: 100
+    mem_limit: 256m
+    volumes: ["cowrie:/logs/cowrie:ro", "catchall:/logs/catchall:ro", "fetcher:/out"]
+
+  rules:  # one-shot IDS rule download; refreshed on every up.sh run
+    image: jasonish/suricata:latest
+    network_mode: host
+    restart: "no"
+    entrypoint: ["sh", "-c", "suricata-update --no-test --no-reload -q || echo 'rule download failed, using what is on disk'"]
+    volumes: ["suricata_lib:/var/lib/suricata"]
+
+  suricata:  # passive: sniffs the uplink (everything inbound) and docker0 (decoys trying to connect out)
+    image: jasonish/suricata:latest
+    network_mode: host
+    restart: unless-stopped
+    depends_on: {rules: {condition: service_completed_successfully}}
+    cap_drop: [ALL]
+    cap_add: [NET_ADMIN, NET_RAW, SYS_NICE, CHOWN, SETUID, SETGID, SETPCAP, DAC_OVERRIDE, FOWNER]  # entrypoint fixes ownership, then suricata drops to its own user
+    command: ["-c", "/etc/suricata/suricata.yaml", "--include", "/hp/hp.yaml", "--af-packet",
+              "--set", "af-packet.0.interface=${EXT_IF:-eth0}"]
+    volumes:
+      - ./suricata/hp.yaml:/hp/hp.yaml:ro
+      - ./suricata/local.rules:/hp/local.rules:ro
+      - suricata_lib:/var/lib/suricata
+      - suricata_log:/var/log/suricata
+
+  alloy:  # the only component holding the hub client cert; decoys cannot reach it or the hub
+    image: grafana/alloy:v1.23.0
+    network_mode: host
+    restart: unless-stopped
+    command: run --server.http.listen-addr=127.0.0.1:12345 --storage.path=/var/lib/alloy/data /etc/alloy/config.alloy
+    environment: {SENSOR: "${SENSOR}", HUB_ADDR: "${HUB_ADDR}"}
+    volumes:
+      - ./alloy/config.alloy:/etc/alloy/config.alloy:ro
+      - ./certs:/certs:ro
+      - alloy:/var/lib/alloy
+      - cowrie:/logs/cowrie:ro
+      - dionaea:/logs/dionaea:ro
+      - catchall:/logs/catchall:ro
+      - suricata_log:/logs/suricata:ro
+      - fetcher:/logs/fetcher:ro
+      - /proc:/host/proc:ro
+      - /sys:/host/sys:ro
+
+volumes: {cowrie: {}, dionaea: {}, catchall: {}, suricata_lib: {}, suricata_log: {}, alloy: {}, fetcher: {}}

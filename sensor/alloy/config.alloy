@@ -1,0 +1,81 @@
+// Tail decoy + IDS logs (read-only volumes) and host metrics; ship to the hub over mutual TLS.
+local.file_match "logs" {
+  path_targets = [
+    {__path__ = "/logs/cowrie/log/cowrie/cowrie.json", honeypot = "cowrie"},
+    {__path__ = "/logs/dionaea/log/dionaea.json", honeypot = "dionaea"},
+    {__path__ = "/logs/catchall/catchall.json", honeypot = "catchall"},
+    {__path__ = "/logs/suricata/eve.json", honeypot = "suricata"},
+    {__path__ = "/logs/fetcher/fetch.json", honeypot = "malware"},
+  ]
+}
+
+loki.source.file "logs" {
+  targets    = local.file_match.logs.targets
+  forward_to = [loki.process.logs.receiver]
+}
+
+loki.process "logs" {
+  stage.drop {
+    expression = "\"event_type\":\"stats\""
+  }
+  stage.label_drop {
+    values = ["filename"]
+  }
+  stage.static_labels {
+    values = {sensor = sys.env("SENSOR")}
+  }
+  forward_to = [otelcol.receiver.loki.logs.receiver]
+}
+
+otelcol.receiver.loki "logs" {
+  output { logs = [otelcol.processor.groupbyattrs.labels.input] }
+}
+
+// Loki only indexes resource attributes, so lift the two labels up.
+otelcol.processor.groupbyattrs "labels" {
+  keys = ["sensor", "honeypot"]
+  output { logs = [otelcol.processor.batch.out.input] }
+}
+
+prometheus.exporter.unix "host" {
+  procfs_path = "/host/proc"
+  sysfs_path  = "/host/sys"
+}
+
+prometheus.scrape "host" {
+  targets         = prometheus.exporter.unix.host.targets
+  scrape_interval = "60s"
+  forward_to      = [prometheus.relabel.sensor.receiver]
+}
+
+prometheus.relabel "sensor" {
+  rule {
+    target_label = "sensor"
+    replacement  = sys.env("SENSOR")
+  }
+  forward_to = [otelcol.receiver.prometheus.host.receiver]
+}
+
+otelcol.receiver.prometheus "host" {
+  output { metrics = [otelcol.processor.batch.out.input] }
+}
+
+otelcol.processor.batch "out" {
+  send_batch_size     = 100
+  send_batch_max_size = 100 // payload lines can be ~90 KB each; stay under the hub's message limit
+  output {
+    logs    = [otelcol.exporter.otlp.hub.input]
+    metrics = [otelcol.exporter.otlp.hub.input]
+  }
+}
+
+otelcol.exporter.otlp "hub" {
+  client {
+    endpoint = sys.env("HUB_ADDR")
+    tls {
+      ca_file   = "/certs/ca.crt"
+      cert_file = "/certs/client.crt"
+      key_file  = "/certs/client.key"
+    }
+  }
+}
