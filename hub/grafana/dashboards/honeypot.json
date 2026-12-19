@@ -1,246 +1,315 @@
 {
- "uid": "honeypot",
- "title": "Honeypot overview",
- "schemaVersion": 39,
- "time": {
-  "from": "now-6h",
-  "to": "now"
- },
- "refresh": "1m",
- "panels": [
-  {
-   "id": 1,
-   "title": "Events by honeypot",
-   "type": "timeseries",
-   "datasource": {
-    "uid": "loki"
-   },
-   "gridPos": {
-    "x": 0,
-    "y": 0,
-    "w": 12,
-    "h": 8
-   },
-   "targets": [
+  "uid": "honeypot-overview",
+  "title": "Honeypot Overview",
+  "schemaVersion": 39,
+  "time": { "from": "now-1h", "to": "now" },
+  "refresh": "30s",
+  "panels": [
     {
-     "refId": "A",
-     "expr": "sum by (honeypot) (count_over_time({honeypot=~\".+\"}[$__interval]))",
-     "datasource": {
-      "uid": "loki"
-     }
-    }
-   ]
-  },
-  {
-   "id": 2,
-   "title": "Events by sensor",
-   "type": "timeseries",
-   "datasource": {
-    "uid": "loki"
-   },
-   "gridPos": {
-    "x": 12,
-    "y": 0,
-    "w": 12,
-    "h": 8
-   },
-   "targets": [
+      "id": 1,
+      "title": "Events by Honeypot",
+      "type": "timeseries",
+      "datasource": { "type": "loki", "uid": "${DS_LOKI}" },
+      "gridPos": { "x": 0, "y": 0, "w": 12, "h": 8 },
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "drawStyle": "line",
+            "lineInterpolation": "smooth",
+            "fillOpacity": 15,
+            "showPoints": "never",
+            "spanNulls": true
+          },
+          "color": { "mode": "palette-classic" }
+        }
+      },
+      "options": {
+        "legend": { "displayMode": "table", "placement": "bottom", "showLegend": true },
+        "tooltip": { "mode": "multi", "sort": "desc" }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (honeypot) (count_over_time({honeypot=~\".+\"}[1m]))",
+          "datasource": { "type": "loki", "uid": "${DS_LOKI}" },
+          "legendFormat": "{{honeypot}}"
+        }
+      ]
+    },
     {
-     "refId": "A",
-     "expr": "sum by (sensor) (count_over_time({sensor=~\".+\"}[$__interval]))",
-     "datasource": {
-      "uid": "loki"
-     }
-    }
-   ]
-  },
-  {
-   "id": 3,
-   "title": "Novelty candidates (ranked triage queue)",
-   "type": "logs",
-   "datasource": {
-    "uid": "loki"
-   },
-   "gridPos": {
-    "x": 0,
-    "y": 8,
-    "w": 24,
-    "h": 10
-   },
-   "targets": [
+      "id": 2,
+      "title": "Events by Sensor",
+      "type": "timeseries",
+      "datasource": { "type": "loki", "uid": "${DS_LOKI}" },
+      "gridPos": { "x": 12, "y": 0, "w": 12, "h": 8 },
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "drawStyle": "line",
+            "lineInterpolation": "smooth",
+            "fillOpacity": 15,
+            "showPoints": "never"
+          },
+          "color": { "mode": "palette-classic" }
+        }
+      },
+      "options": {
+        "legend": { "displayMode": "table", "placement": "bottom" },
+        "tooltip": { "mode": "multi", "sort": "desc" }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (sensor) (count_over_time({sensor=~\".+\"}[1m]))",
+          "datasource": { "type": "loki", "uid": "${DS_LOKI}" },
+          "legendFormat": "{{sensor}}"
+        }
+      ]
+    },
     {
-     "refId": "A",
-     "expr": "{job=\"novelty\"}",
-     "datasource": {
-      "uid": "loki"
-     }
-    }
-   ]
-  },
-  {
-   "id": 4,
-   "title": "Novelty: candidates per run / max score",
-   "type": "timeseries",
-   "datasource": {
-    "uid": "mimir"
-   },
-   "gridPos": {
-    "x": 0,
-    "y": 18,
-    "w": 12,
-    "h": 8
-   },
-   "targets": [
+      "id": 3,
+      "title": "Top Targeted Ports",
+      "type": "table",
+      "datasource": { "type": "loki", "uid": "${DS_LOKI}" },
+      "gridPos": { "x": 0, "y": 8, "w": 8, "h": 8 },
+      "options": { "showHeader": true, "sortBy": [{ "displayName": "Count", "desc": true }] },
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "align": "auto",
+            "cellOptions": { "type": "auto" }
+          }
+        },
+        "overrides": [
+          {
+            "matcher": { "id": "byName", "options": "Value #A" },
+            "properties": [
+              { "id": "displayName", "value": "Count" },
+              {
+                "id": "custom.cellOptions",
+                "value": { "type": "color-background", "mode": "gradient" }
+              },
+              { "id": "custom.width", "value": 80 }
+            ]
+          }
+        ]
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "topk(15, sum by (dst_port) (count_over_time({honeypot=\"catchall\"} | json dst_port [$__range])))",
+          "datasource": { "type": "loki", "uid": "${DS_LOKI}" },
+          "queryType": "instant",
+          "format": "table",
+          "instant": true,
+          "legendFormat": "Count"
+        }
+      ]
+    },
     {
-     "refId": "A",
-     "expr": "{__name__=~\"honeypot_novelty_.*\"}",
-     "datasource": {
-      "uid": "mimir"
-     }
-    }
-   ]
-  },
-  {
-   "id": 5,
-   "title": "Blocked egress attempts from decoys",
-   "type": "logs",
-   "datasource": {
-    "uid": "loki"
-   },
-   "gridPos": {
-    "x": 12,
-    "y": 18,
-    "w": 12,
-    "h": 8
-   },
-   "targets": [
+      "id": 4,
+      "title": "Top Credentials (Cowrie)",
+      "type": "table",
+      "datasource": { "type": "loki", "uid": "${DS_LOKI}" },
+      "gridPos": { "x": 8, "y": 8, "w": 8, "h": 8 },
+      "options": { "showHeader": true, "sortBy": [{ "displayName": "Count", "desc": true }] },
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "align": "auto",
+            "cellOptions": { "type": "auto" }
+          }
+        },
+        "overrides": [
+          {
+            "matcher": { "id": "byName", "options": "Value #A" },
+            "properties": [
+              { "id": "displayName", "value": "Count" },
+              {
+                "id": "custom.cellOptions",
+                "value": { "type": "color-background", "mode": "gradient" }
+              },
+              { "id": "custom.width", "value": 80 }
+            ]
+          }
+        ]
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "topk(15, sum by (username, password) (count_over_time({honeypot=\"cowrie\"} | json | eventid=~\"cowrie.login.(failed|success)\" | json username, password [$__range])))",
+          "datasource": { "type": "loki", "uid": "${DS_LOKI}" },
+          "queryType": "instant",
+          "format": "table",
+          "instant": true,
+          "legendFormat": "Count"
+        }
+      ]
+    },
     {
-     "refId": "A",
-     "expr": "{honeypot=\"suricata\"} |= \"HONEYPOT EGRESS ATTEMPT\"",
-     "datasource": {
-      "uid": "loki"
-     }
-    }
-   ]
-  },
-  {
-   "id": 6,
-   "title": "Top targeted ports (catch-all)",
-   "type": "bargauge",
-   "datasource": {
-    "uid": "loki"
-   },
-   "gridPos": {
-    "x": 0,
-    "y": 26,
-    "w": 8,
-    "h": 8
-   },
-   "targets": [
+      "id": 5,
+      "title": "Top IDS Signatures",
+      "type": "table",
+      "datasource": { "type": "loki", "uid": "${DS_LOKI}" },
+      "gridPos": { "x": 16, "y": 8, "w": 8, "h": 8 },
+      "options": { "showHeader": true, "sortBy": [{ "displayName": "Count", "desc": true }] },
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "align": "auto",
+            "cellOptions": { "type": "auto" }
+          }
+        },
+        "overrides": [
+          {
+            "matcher": { "id": "byName", "options": "Value #A" },
+            "properties": [
+              { "id": "displayName", "value": "Count" },
+              {
+                "id": "custom.cellOptions",
+                "value": { "type": "color-background", "mode": "gradient" }
+              },
+              { "id": "custom.width", "value": 80 }
+            ]
+          }
+        ]
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "topk(15, sum by (sig) (count_over_time({honeypot=\"suricata\"} |= `\"event_type\":\"alert\"` | json sig=\"alert.signature\" [$__range])))",
+          "datasource": { "type": "loki", "uid": "${DS_LOKI}" },
+          "queryType": "instant",
+          "format": "table",
+          "instant": true,
+          "legendFormat": "Count"
+        }
+      ]
+    },
     {
-     "refId": "A",
-     "expr": "topk(15, sum by (dst_port) (count_over_time({honeypot=\"catchall\"} | json dst_port [$__range])))",
-     "datasource": {
-      "uid": "loki"
-     },
-     "queryType": "instant"
-    }
-   ]
-  },
-  {
-   "id": 7,
-   "title": "Top credentials (cowrie)",
-   "type": "bargauge",
-   "datasource": {
-    "uid": "loki"
-   },
-   "gridPos": {
-    "x": 8,
-    "y": 26,
-    "w": 8,
-    "h": 8
-   },
-   "targets": [
+      "id": 6,
+      "title": "Top Source IPs",
+      "type": "table",
+      "datasource": { "type": "loki", "uid": "${DS_LOKI}" },
+      "gridPos": { "x": 0, "y": 16, "w": 12, "h": 8 },
+      "options": { "showHeader": true, "sortBy": [{ "displayName": "Count", "desc": true }] },
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "align": "auto",
+            "cellOptions": { "type": "auto" }
+          }
+        },
+        "overrides": [
+          {
+            "matcher": { "id": "byName", "options": "Value #A" },
+            "properties": [
+              { "id": "displayName", "value": "Count" },
+              {
+                "id": "custom.cellOptions",
+                "value": { "type": "color-background", "mode": "gradient" }
+              }
+            ]
+          }
+        ]
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "topk(20, sum by (src_ip) (count_over_time({honeypot=~\"catchall|cowrie\"} | json src_ip [$__range])))",
+          "datasource": { "type": "loki", "uid": "${DS_LOKI}" },
+          "queryType": "instant",
+          "format": "table",
+          "instant": true,
+          "legendFormat": "Count"
+        }
+      ]
+    },
     {
-     "refId": "A",
-     "expr": "topk(15, sum by (username, password) (count_over_time({honeypot=\"cowrie\"} |= \"cowrie.login\" | json username, password [$__range])))",
-     "datasource": {
-      "uid": "loki"
-     },
-     "queryType": "instant"
-    }
-   ]
-  },
-  {
-   "id": 8,
-   "title": "Top IDS signatures",
-   "type": "bargauge",
-   "datasource": {
-    "uid": "loki"
-   },
-   "gridPos": {
-    "x": 16,
-    "y": 26,
-    "w": 8,
-    "h": 8
-   },
-   "targets": [
+      "id": 7,
+      "title": "Sensor Load (1m)",
+      "type": "timeseries",
+      "datasource": { "type": "prometheus", "uid": "${DS_MIMIR}" },
+      "gridPos": { "x": 12, "y": 16, "w": 12, "h": 8 },
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "drawStyle": "line",
+            "lineInterpolation": "smooth",
+            "fillOpacity": 20,
+            "showPoints": "never"
+          },
+          "color": { "mode": "palette-classic" },
+          "unit": "short",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              { "color": "green", "value": null },
+              { "color": "yellow", "value": 2 },
+              { "color": "red", "value": 4 }
+            ]
+          }
+        }
+      },
+      "options": {
+        "legend": { "displayMode": "table", "placement": "bottom" },
+        "tooltip": { "mode": "multi" }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "node_load1{sensor!=\"\"}",
+          "datasource": { "type": "prometheus", "uid": "${DS_MIMIR}" },
+          "legendFormat": "{{sensor}}"
+        }
+      ]
+    },
     {
-     "refId": "A",
-     "expr": "topk(15, sum by (sig) (count_over_time({honeypot=\"suricata\"} |= `\"event_type\":\"alert\"` | json sig=\"alert.signature\" [$__range])))",
-     "datasource": {
-      "uid": "loki"
-     },
-     "queryType": "instant"
+      "id": 8,
+      "title": "Novelty Candidates",
+      "type": "logs",
+      "datasource": { "type": "loki", "uid": "${DS_LOKI}" },
+      "gridPos": { "x": 0, "y": 24, "w": 24, "h": 8 },
+      "options": {
+        "showTime": true,
+        "showLabels": true,
+        "showCommonLabels": false,
+        "wrapLogMessage": true,
+        "prettifyLogMessage": true,
+        "enableLogDetails": true,
+        "sortOrder": "Descending"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "{job=\"novelty\"}",
+          "datasource": { "type": "loki", "uid": "${DS_LOKI}" }
+        }
+      ]
     }
-   ]
-  },
-  {
-   "id": 9,
-   "title": "Sensor load",
-   "type": "timeseries",
-   "datasource": {
-    "uid": "mimir"
-   },
-   "gridPos": {
-    "x": 0,
-    "y": 34,
-    "w": 12,
-    "h": 8
-   },
-   "targets": [
-    {
-     "refId": "A",
-     "expr": "node_load1{sensor!=\"\"}",
-     "datasource": {
-      "uid": "mimir"
-     }
-    }
-   ]
-  },
-  {
-   "id": 10,
-   "title": "Top source IPs",
-   "type": "bargauge",
-   "datasource": {
-    "uid": "loki"
-   },
-   "gridPos": {
-    "x": 12,
-    "y": 34,
-    "w": 12,
-    "h": 8
-   },
-   "targets": [
-    {
-     "refId": "A",
-     "expr": "topk(15, sum by (src_ip) (count_over_time({honeypot=~\"catchall|cowrie\"} | json src_ip [$__range])))",
-     "datasource": {
-      "uid": "loki"
-     },
-     "queryType": "instant"
-    }
-   ]
+  ],
+  "templating": {
+    "list": [
+      {
+        "name": "DS_LOKI",
+        "type": "datasource",
+        "query": "loki",
+        "label": "Loki Datasource",
+        "current": {},
+        "options": [],
+        "refresh": 1,
+        "regex": ""
+      },
+      {
+        "name": "DS_MIMIR",
+        "type": "datasource",
+        "query": "prometheus",
+        "label": "Mimir Datasource",
+        "current": {},
+        "options": [],
+        "refresh": 1,
+        "regex": ""
+      }
+    ]
   }
- ]
 }
