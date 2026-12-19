@@ -3,6 +3,6 @@
 set -euo pipefail
 cd /opt/honeypot
 ./firewall.sh
-docker compose up -d --build --remove-orphans
+docker compose up -d --remove-orphans
 docker compose restart suricata alloy  # pick up edited bind-mounted configs
 ./firewall.sh

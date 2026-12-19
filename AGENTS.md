@@ -77,3 +77,5 @@ test/
 - **Change analyzer tuning**: env vars `NOVELTY_THRESHOLD`, `LEARN_HOURS`, `ANALYZER_INTERVAL` in
   `hub/compose.yaml`. The analyzer stores state in a SQLite DB at `/data/analyzer.db`.
 - **Deploy config changes to all sensors**: `./hpctl deploy --all` (reads `./inventory`).
+- **Publish custom service images**: `PUSH=1 ./build-images.sh <tag>` (multi-arch GHCR push). Compose
+  reads `HONEYPOT_IMAGE_TAG` and `HONEYPOT_IMAGE_REGISTRY`; update their defaults when cutting a release.

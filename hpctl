@@ -33,7 +33,7 @@ extendedKeyUsage=serverAuth"
   echo "$1" > $PKI/hub_addr
   cp $PKI/ca.crt $PKI/hub.crt $PKI/hub.key hub/certs/
   [[ -e hub/.env ]] || { echo "GF_SECURITY_ADMIN_PASSWORD=$(openssl rand -hex 16)" > hub/.env; chmod 600 hub/.env; }
-  echo "CA + hub cert created. Copy hub/ to the hub box and run: docker compose up -d --build"
+  echo "CA + hub cert created. Copy hub/ to the hub box and run: docker compose up -d"
 }
 
 enroll() { # enroll <name>

@@ -17,7 +17,7 @@ in Loki/Grafana/Tempo/Mimir, and an analyzer ranks payloads that look like nothi
 
 ```sh
 ./hpctl ca-init hub.example.com:4317        # once: private CA, hub cert, Grafana password (hub/.env)
-scp -r hub user@hub:honeypot-hub && ssh user@hub 'cd honeypot-hub && docker compose up -d --build'
+scp -r hub user@hub:honeypot-hub && ssh user@hub 'cd honeypot-hub && docker compose up -d'
 ./hpctl deploy s1 root@203.0.113.10         # per sensor: cert, Docker, gVisor, firewall, decoys
 ./hpctl deploy --all                        # push config changes to every sensor in ./inventory
 ./hpctl status                              # events per sensor (run on the hub, or LOKI=http://tunnel)
@@ -33,6 +33,27 @@ sshd to port 64295 (`MGMT_PORT`) and allows that port only from the address you 
 
 The CA key stays in `./pki` on the operator machine. A stolen sensor cert can only push data; there is no
 revocation list, so to revoke one: new `pki/`, `ca-init`, redeploy.
+
+## Prebuilt custom images
+
+The analyzer, catchall, and fetcher use prebuilt images from GHCR; third-party images are unchanged. Both
+Compose projects default to tag `0.1.0`. Set `HONEYPOT_IMAGE_TAG` to select another tag, or
+`HONEYPOT_IMAGE_REGISTRY` to select a different registry/namespace.
+
+| Component | Repository |
+|---|---|
+| Hub analyzer | `ghcr.io/stimulantsec/honeypot-analyzer` |
+| Sensor catchall | `ghcr.io/stimulantsec/honeypot-catchall` |
+| Sensor fetcher | `ghcr.io/stimulantsec/honeypot-fetcher` |
+
+```sh
+./build-images.sh 0.1.0         # build the current architecture and load it into Docker
+PUSH=1 ./build-images.sh 0.1.1  # build linux/amd64 + linux/arm64 and push
+```
+
+`PLATFORMS` overrides the publish architectures. Publishing requires `docker login ghcr.io` with an identity
+that has package write access. Deployed Docker hosts also need pull access: a public package or registry
+credentials.
 
 ## What is recorded
 

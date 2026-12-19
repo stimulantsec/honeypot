@@ -41,12 +41,12 @@ services:
 
   catchall:  # every other TCP port (DNAT in firewall.sh)
     <<: *decoy
-    build: {context: ./catchall, network: host}
+    image: ${HONEYPOT_IMAGE_REGISTRY:-ghcr.io/stimulantsec}/honeypot-catchall:${HONEYPOT_IMAGE_TAG:-0.1.0}
     ulimits: {nofile: 200000}
     volumes: ["catchall:/log"]
 
   fetcher:  # downloads what decoys were told to wget/curl, stores by sha256, never executes. Not on docker0: needs egress.
-    build: {context: ./fetcher, network: host}
+    image: ${HONEYPOT_IMAGE_REGISTRY:-ghcr.io/stimulantsec}/honeypot-fetcher:${HONEYPOT_IMAGE_TAG:-0.1.0}
     network_mode: host
     restart: unless-stopped
     cap_drop: [ALL]
