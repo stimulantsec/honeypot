@@ -41,6 +41,19 @@ enroll() { # enroll <name>
   sign "$PKI/sensors/$1" "$1" "extendedKeyUsage=clientAuth"
 }
 
+geoip_db() { # cache DB-IP's free country DB (CC BY 4.0) in sensor/geoip; refresh after 30 days, keep the old one if offline
+  local f=sensor/geoip/dbip-country-lite.mmdb m prev
+  [[ -n $(find "$f" -mtime -30 2>/dev/null) ]] && return
+  mkdir -p sensor/geoip
+  prev=$(date -u -v1d -v-1m +%Y-%m 2>/dev/null || date -u -d "$(date -u +%Y-%m-01) -1 month" +%Y-%m)
+  for m in "$(date -u +%Y-%m)" "$prev"; do  # this month's file appears a few days in
+    curl -fsSL "https://download.db-ip.com/free/dbip-country-lite-$m.mmdb.gz" | gunzip > "$f.tmp" 2>/dev/null &&
+      mv "$f.tmp" "$f" && return
+  done
+  rm -f "$f.tmp"; [[ -s $f ]] || die "could not download the GeoIP database"
+  echo "hpctl: GeoIP download failed, using the cached database" >&2
+}
+
 deploy() { # deploy <name> <ssh-target> [ssh-port] | deploy --all
   if [[ ${1:-} == --all ]]; then
     cp inventory "$TMP/all"  # deploy rewrites inventory, so iterate over a copy
@@ -49,6 +62,7 @@ deploy() { # deploy <name> <ssh-target> [ssh-port] | deploy --all
   local name=${1:?usage: hpctl deploy <name> <user@host> [ssh-port]} target=${2:?} port=${3:--} move=1 tmp
   check_name "$name"
   [[ -e $PKI/sensors/$name.crt ]] || enroll "$name"
+  geoip_db
   local sshc=(ssh -o StrictHostKeyChecking=accept-new); [[ $port != - ]] && sshc+=(-p "$port")
   # OrbStack machines are reached through OrbStack's SSH proxy; there is no sshd to move.
   [[ $target == *@orb || ${KEEP_SSH:-} == 1 ]] && move=0

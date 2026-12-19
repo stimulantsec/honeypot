@@ -3,3 +3,4 @@ hub/certs/
 hub/.env
 inventory
 __pycache__/
+sensor/geoip/

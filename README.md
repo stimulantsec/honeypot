@@ -96,6 +96,8 @@ test/simulate.sh attack   <sensor-ip>...   # known + invented exploits, shell se
 
 - Passive-mode FTP uploads to dionaea fail: the data port lands on the catch-all. Logins and commands are still logged.
 - UDP: only dionaea's ports answer; Suricata still records all UDP.
-- No GeoIP/ASN enrichment, no hub HA, single-disk storage (see `shortcut:` comments for upgrade points).
+- Country-level GeoIP only (no city/ASN), no hub HA, single-disk storage (see `shortcut:` comments for upgrade points).
 - gVisor comes from its apt repo, so sensors must be Debian/Ubuntu to get the sandbox.
 - `cowrie`/`suricata` images track `latest`; LGTM images are pinned to early-2025 versions.
+
+IP geolocation by [DB-IP.com](https://db-ip.com) (country lite database, CC BY 4.0), downloaded by `hpctl deploy` into `sensor/geoip/`.

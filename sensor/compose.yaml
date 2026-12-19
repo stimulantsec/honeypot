@@ -87,6 +87,7 @@ services:
     volumes:
       - ./alloy/config.alloy:/etc/alloy/config.alloy:ro
       - ./certs:/certs:ro
+      - ./geoip:/geoip:ro
       - alloy:/var/lib/alloy
       - cowrie:/logs/cowrie:ro
       - dionaea:/logs/dionaea:ro

@@ -15,6 +15,7 @@ limits_config:
   ingestion_rate_mb: 32
   ingestion_burst_size_mb: 64
   max_line_size: 512KB
+  max_query_series: 20000  # top-N panels group by attacker-chosen values (commands, creds, IPs) before trimming
   otlp_config:
     resource_attributes:
       attributes_config:

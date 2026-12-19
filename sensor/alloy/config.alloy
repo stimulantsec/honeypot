@@ -18,6 +18,19 @@ loki.process "logs" {
   stage.drop {
     expression = "\"event_type\":\"stats\""
   }
+  // Country of the source IP as structured metadata (not a label: keeps Loki's stream count flat).
+  // DB-IP Lite country DB (CC BY 4.0), shipped by `hpctl deploy`. Lines without a public src_ip pass through untouched.
+  stage.json {
+    expressions = {src_ip = ""}
+  }
+  stage.geoip {
+    source  = "src_ip"
+    db      = "/geoip/dbip-country-lite.mmdb"
+    db_type = "country"
+  }
+  stage.structured_metadata {
+    values = {country = "geoip_country_code"}
+  }
   stage.label_drop {
     values = ["filename"]
   }
