@@ -55,6 +55,17 @@ PUSH=1 ./build-images.sh 0.1.1  # build linux/amd64 + linux/arm64 and push
 that has package write access. Deployed Docker hosts also need pull access: a public package or registry
 credentials.
 
+## Alerts on another Grafana
+
+The hub's Grafana loads its alert rules from `hub/grafana/provisioning/alerting/rules.yaml`. Importing the
+dashboard elsewhere doesn't bring them along. Push them with a service-account token (Admin role):
+
+```sh
+GRAFANA_URL=https://grafana.example GRAFANA_TOKEN=glsa_... hub/push-rules.sh
+```
+
+The target needs datasources with UIDs `loki` and `mimir`. Either way, alerts are only delivered once you add a contact point.
+
 ## What is recorded
 
 | Source | Data |

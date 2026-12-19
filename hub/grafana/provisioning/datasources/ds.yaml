@@ -8,5 +8,5 @@ datasources:
     jsonData:
       derivedFields:
         - {name: trace, matcherRegex: '"trace_ids": \["(\w+)"', url: '$${__value.raw}', datasourceUid: tempo}
-  - {name: Mimir, uid: mimir, type: prometheus, url: http://mimir:9009/prometheus}
+  - {name: Mimir, uid: mimir, type: prometheus, url: http://mimir:9009/prometheus, jsonData: {timeInterval: 60s}}  # = sensor scrape_interval; rate() needs 2 samples
   - {name: Tempo, uid: tempo, type: tempo, url: http://tempo:3200}
