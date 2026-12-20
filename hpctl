@@ -89,6 +89,31 @@ remote() { # remote <name> <command...>
   "${sshc[@]}" "$t" "${@:2}"
 }
 
+SAMPLE_DIRS='cowrie/lib/cowrie/downloads dionaea/dionaea/binaries catchall/samples fetcher/samples'  # under /logs in the alloy container
+collect() { # collect [dir] : every sensor's captured files into one store, one copy per sha256, plus a catalogue
+  local store=${1:-malware} n t p f sum kind
+  mkdir -p "$store/samples"; chmod 700 "$store"
+  [[ -e $store/catalogue.tsv ]] || printf 'sha256\tsize\ttype\tfirst_collected\tsensor\tcaptured_by\n' > "$store/catalogue.tsv"
+  while read -r n t p; do
+    rm -rf "$TMP/in"; mkdir "$TMP/in"
+    # shortcut: pulls everything every run and dedupes here, fine while a sensor holds MBs; ship only new files when it is GBs
+    remote "$n" "sudo docker exec honeypot-alloy-1 sh -c 'cd /logs && tar -c \$(ls -d $SAMPLE_DIRS 2>/dev/null)'" </dev/null \
+      | tar -x -C "$TMP/in" || { echo "collect: $n failed, skipping" >&2; continue; }
+    while read -r f; do
+      [[ -s $f && ${f##*/} != .* ]] || continue  # skip empty files and .partial downloads
+      sum=$( (sha256sum "$f" 2>/dev/null || shasum -a 256 "$f") | cut -d' ' -f1)
+      [[ -e $store/samples/$sum ]] && continue
+      kind=${f#"$TMP/in/"}; kind=${kind%%/*}
+      # Never executed, and stored so it cannot be by accident: read-only, no exec bit, no original name or extension.
+      install -m 0400 "$f" "$store/samples/$sum"
+      printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$sum" "$(wc -c < "$f" | tr -d ' ')" "$(file -b "$f" 2>/dev/null | tr '\t' ' ' | cut -c1-120)" \
+        "$(date -u +%FT%TZ)" "$n" "$kind" >> "$store/catalogue.tsv"
+      echo "new: $sum ($n, $kind)"
+    done < <(find "$TMP/in" -type f)
+  done < inventory
+  echo "store: $(($(wc -l < "$store/catalogue.tsv") - 1)) samples in $store"
+}
+
 case ${1:-} in
   ca-init) ca_init "${@:2}" ;;
   enroll)  enroll "${2:?name}" ;;
@@ -103,7 +128,8 @@ for r in sorted(json.load(sys.stdin)["data"]["result"], key=lambda r: sorted(r["
     remote "${2:?name}" 'sudo docker exec honeypot-suricata-1 sh -c "cd /var/log/suricata && tar -c log.pcap.*"' ;;
   samples) # samples <name> > samples.tar : everything dropped on the sensor (uploads, fetched URLs, large payloads)
     remote "${2:?name}" 'sudo docker exec honeypot-alloy-1 sh -c "cd /logs && tar -c \$(ls -d cowrie/lib/cowrie/downloads dionaea/dionaea/binaries dionaea/dionaea/bistreams catchall/samples fetcher/samples 2>/dev/null)"' ;;
+  collect) collect "${@:2}" ;;
   ssh)     remote "${2:?name}" "${@:3}" ;;
   simulate) test/simulate.sh "${@:2}" ;;
-  *) die "usage: hpctl ca-init|enroll|deploy|status|pcap|samples|ssh|simulate" ;;
+  *) die "usage: hpctl ca-init|enroll|deploy|status|pcap|samples|collect|ssh|simulate" ;;
 esac

@@ -14,7 +14,7 @@ See `README.md` for the full architecture diagram and usage.
 ## Repository layout
 
 ```
-hpctl                  Operator CLI (bash): ca-init, enroll, deploy, status, pcap, samples, ssh, simulate
+hpctl                  Operator CLI (bash): ca-init, enroll, deploy, status, pcap, samples, collect, ssh, simulate
 inventory              Deployed sensors: "name ssh-target port" per line (gitignored)
 pki/                   Private CA and sensor certs (gitignored, operator machine only)
 hub/                   Hub Docker Compose project
@@ -32,7 +32,7 @@ sensor/                Sensor Docker Compose project (deployed to /opt/honeypot 
   up.sh                Start/refresh sensor: firewall → compose up → restart → firewall
                        (IDS rules also refresh daily: honeypot-rules.timer, installed by bootstrap.sh, reloads Suricata live)
   catchall/            Python listener on every unassigned TCP port (+ a few UDP); TLS termination; canned replies; payload capture
-  fetcher/             Python: downloads URLs decoys were told to fetch; stores by sha256; never executes
+  fetcher/             Python: downloads URLs decoys were told to fetch, and the downloads named in fetched scripts; stores by sha256; never executes
   suricata/            IDS config (hp.yaml) and local rules
   alloy/config.alloy   Tails decoy/IDS logs + host metrics, ships to hub over mTLS
 test/
@@ -63,7 +63,7 @@ test/
 
 - Decoy containers run with gVisor (`runsc`), no capabilities, read-only rootfs, and all egress dropped
   by `firewall.sh`. The default Docker bridge is used deliberately (no embedded DNS resolver to tunnel through).
-- The fetcher contacts attacker-chosen URLs but: public IPs only, pins the validated address, caps size,
+- The fetcher contacts attacker-chosen URLs (from decoy commands, and from the scripts it fetched, two levels deep) but: public IPs only, pins the validated address, caps size,
   rate-limited (3/h per host, 60/h total), never executes anything.
 - The only public port on the hub is alloy :4317 with mutual TLS. Grafana binds to 127.0.0.1 (SSH tunnel).
 - `hpctl deploy` assumes a dedicated box: it rewrites `/etc/docker/daemon.json`, moves sshd to port 64295,
@@ -72,8 +72,8 @@ test/
   category numbers and a summary comment; never payloads, credentials, or anything identifying a sensor. OpenRouter
   (`OPENROUTER_API_KEY`): one novelty candidate per call, i.e. its payload (first 1500 bytes, IPv4 addresses masked; it can
   still hold credentials or hostnames an attacker typed), ports, flags, IDS signature names and counts; never source IPs or sensor names.
-- The LLM reads attacker-written text. Its answer is validated against a fixed shape and may add an alert reason (`llm`), never
-  remove one or drop a candidate.
+- The LLM reads attacker-written text. Its answer is validated against a fixed shape and may add an alert reason (`llm`) or,
+  with a `scanner`/`commodity` verdict, cancel exploit-primitive reasons. It never cancels spread reasons or drops a candidate.
 - The catchall's UDP listener never replies (sources are spoofable; any answer makes the sensor a reflector), and
   UDP is DNATed for a fixed port list only, so host UDP services keep working.
 - Nothing captured is ever executed. Analyzer output is a triage queue of candidates, not confirmed threats.

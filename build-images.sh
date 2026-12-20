@@ -7,7 +7,7 @@ usage() { echo "usage: [PUSH=1] ./build-images.sh [tag]"; }
 [[ ${1:-} == -h || ${1:-} == --help ]] && { usage; exit 0; }
 [[ $# -le 1 ]] || { usage >&2; exit 1; }
 
-TAG=${1:-${HONEYPOT_IMAGE_TAG:-0.3.4}}
+TAG=${1:-${HONEYPOT_IMAGE_TAG:-0.3.6}}
 REGISTRY=${HONEYPOT_IMAGE_REGISTRY:-ghcr.io/stimulantsec}
 REGISTRY=${REGISTRY%/}
 PUSH=${PUSH:-0}

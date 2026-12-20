@@ -95,8 +95,9 @@ def fake(c):
     return r
 analyzer.llm_label = fake
 cs = [cand() for _ in range(5)]
+cs[0]["reasons"] = ["shell", "multi_source"]
 label(cs)
-assert [(c["verdict"], c["reasons"]) for c in cs] == [("commodity", ["shell"]), ("", ["shell"]), ("interesting", ["shell", "llm"]),
+assert [(c["verdict"], c["reasons"]) for c in cs] == [("commodity", ["multi_source"]), ("", ["shell"]), ("interesting", ["shell", "llm"]),
                                                       ("", ["shell"]), ("", ["shell"])], cs
 analyzer.LLM_KEY = ""
 label(cs[:1])  # off: no call (the iterator would hand out "scanner")

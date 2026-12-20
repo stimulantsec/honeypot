@@ -329,7 +329,9 @@ def llm_label(c):
 
 
 def label(out):
-    """Describe each candidate. The model can add an alert ("interesting") but never remove one: it reads attacker text."""
+    """Describe each candidate. "interesting" adds an alert. "scanner"/"commodity" cancels one that rests only on exploit-primitive
+    flags (every botnet dropper has a shell command); spread still alerts. The model reads attacker text, so a payload worded
+    to look commodity can dodge a flag-only alert: accepted, it stays in the queue. Unlabelled candidates keep their reasons."""
     for c in out[:LLM_MAX_PER_PASS] if LLM_KEY else []:
         try:
             c["verdict"], c["summary"] = llm_label(c)
@@ -341,6 +343,8 @@ def label(out):
             continue
         if c["verdict"] == "interesting":
             c["reasons"].append("llm")
+        elif c["verdict"] in ("scanner", "commodity"):
+            c["reasons"] = [r for r in c["reasons"] if r not in FLAGS]
 
 
 # --- one pass ----------------------------------------------------------------------------------

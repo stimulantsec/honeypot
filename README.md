@@ -22,6 +22,7 @@ scp -r hub user@hub:honeypot-hub && ssh user@hub 'cd honeypot-hub && docker comp
 ./hpctl deploy --all                        # push config changes to every sensor in ./inventory
 ./hpctl status                              # events per sensor (run on the hub, or LOKI=http://tunnel)
 ./hpctl samples s1 > samples.tar            # everything dropped on a sensor
+./hpctl collect /path/to/store              # all sensors' captured files into one store by sha256, with catalogue.tsv
 ./hpctl pcap s1 > pcap.tar                  # its rolling packet capture (2 GB ring)
 ./hpctl ssh s1 'sudo docker ps'
 ```
@@ -39,7 +40,7 @@ revocation list, so to revoke one: new `pki/`, `ca-init`, redeploy.
 ## Prebuilt custom images
 
 The analyzer, catchall, and fetcher use prebuilt images from GHCR; third-party images are unchanged. Both
-Compose projects default to tag `0.3.4`. Set `HONEYPOT_IMAGE_TAG` to select another tag, or
+Compose projects default to tag `0.3.6`. Set `HONEYPOT_IMAGE_TAG` to select another tag, or
 `HONEYPOT_IMAGE_REGISTRY` to select a different registry/namespace.
 
 | Component | Repository |
@@ -49,7 +50,7 @@ Compose projects default to tag `0.3.4`. Set `HONEYPOT_IMAGE_TAG` to select anot
 | Sensor fetcher | `ghcr.io/stimulantsec/honeypot-fetcher` |
 
 ```sh
-./build-images.sh 0.3.4         # build the current architecture and load it into Docker
+./build-images.sh 0.3.6         # build the current architecture and load it into Docker
 PUSH=1 ./build-images.sh 0.1.1  # build linux/amd64 + linux/arm64 and push
 ```
 
@@ -76,7 +77,7 @@ The target needs datasources with UIDs `loki` and `mimir`. Either way, alerts ar
 | cowrie | credentials, commands, TTY logs, client fingerprints, uploads (SFTP/scp/redirects) |
 | dionaea | FTP/SMB/MSSQL/MySQL/MQTT/SIP sessions, credentials, binaries pushed over SMB etc. |
 | catchall | every connection to any other TCP port: first 64 KB (TLS decrypted), sha256; streams over 64 KB saved whole (32 MB each, 5 GB budget). Canned replies draw out the next stage: greetings on SMTP/POP3/IMAP/VNC, `+OK` on Redis, JSON stubs for the Docker API, Elasticsearch, YARN, kubelet and Jupyter. UDP datagrams to 53, 123, 161, 389, 1900 and 11211 are recorded (`proto: udp`) and never answered |
-| fetcher | URLs from `wget`/`curl`/… commands sent to decoys, downloaded from the sensor and stored by sha256 (`{honeypot="malware"}`) |
+| fetcher | URLs from `wget`/`curl`/… commands sent to decoys, downloaded from the sensor and stored by sha256 (`{honeypot="malware"}`). A fetched shell script is read, not run, for the downloads it names (the binaries), which are fetched too: `source: "script"`, `parent: <script sha256>` |
 | egress alarm | any connection a decoy tries to start (all blocked) — `HONEYPOT EGRESS ATTEMPT` |
 
 Nothing stored is ever executed. The fetcher only talks to public addresses, pins the address it checked,
@@ -105,8 +106,9 @@ only learns. Tune with `NOVELTY_THRESHOLD`.
 Off by default. Put `OPENROUTER_API_KEY=<key>` in `hub/.env` and the analyzer asks a model (`LLM_MODEL`, default
 `anthropic/claude-sonnet-5.5`, via [OpenRouter](https://openrouter.ai)) to label each candidate: a one-sentence `summary`
 and a `verdict` of `scanner`, `commodity`, `interesting` or `unknown`. The dashboard table hides the first two unless
-they alerted; `interesting` adds the alert reason `llm`. The model reads attacker-written text, so it can add an alert
-but never remove one. Safety filters decline the most attack-like payloads: those are retried on `LLM_FALLBACK`
+they alerted; `interesting` adds the alert reason `llm`. A `scanner` or `commodity` verdict cancels an alert that rests only on
+exploit-primitive flags (spread still alerts). The model reads attacker-written text, so a payload worded to look
+commodity can avoid a flag-only alert; it stays in the queue. Safety filters decline the most attack-like payloads: those are retried on `LLM_FALLBACK`
 (default `anthropic/claude-haiku-5.5`) and marked `declined` if that refuses too. A malformed answer leaves the
 candidate unlabelled.
 
