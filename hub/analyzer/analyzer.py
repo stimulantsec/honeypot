@@ -94,7 +94,7 @@ def flags(text):
 
 def reasons(flags, n_sensors, n_ips):
     """Why a novel payload deserves an alert. Novelty alone is free (any random token); these are not.
-    Egress is not one: it is per sensor, not per payload, and a busy sensor has some in most passes (it has its own alert)."""
+    Egress is not one: it is per sensor, not per payload, and a busy sensor has some in most passes."""
     return flags + ["multi_sensor"] * (n_sensors >= 2) + ["multi_source"] * (n_ips >= 3)
 
 

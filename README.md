@@ -78,7 +78,7 @@ The target needs datasources with UIDs `loki` and `mimir`. Either way, alerts ar
 | dionaea | FTP/SMB/MSSQL/MySQL/MQTT/SIP sessions, credentials, binaries pushed over SMB etc. |
 | catchall | every connection to any other TCP port: first 64 KB (TLS decrypted), sha256; streams over 64 KB saved whole (32 MB each, 5 GB budget). Canned replies draw out the next stage: greetings on SMTP/POP3/IMAP/VNC, `+OK` on Redis, JSON stubs for the Docker API, Elasticsearch, YARN, kubelet and Jupyter. UDP datagrams to 53, 123, 161, 389, 1900 and 11211 are recorded (`proto: udp`) and never answered |
 | fetcher | URLs from `wget`/`curl`/… commands sent to decoys, downloaded from the sensor and stored by sha256 (`{honeypot="malware"}`). A fetched shell script is read, not run, for the downloads it names (the binaries), which are fetched too: `source: "script"`, `parent: <script sha256>` |
-| egress alarm | any connection a decoy tries to start (all blocked) — `HONEYPOT EGRESS ATTEMPT` |
+| egress alarm | any connection a decoy tries to start (all blocked) — `HONEYPOT EGRESS ATTEMPT`. Logged, not alerted on: cowrie attempts the download itself whenever a bot runs `wget` in it |
 
 Nothing stored is ever executed. The fetcher only talks to public addresses, pins the address it checked,
 caps size, and is rate-limited (3/h per host, 60/h total) so it cannot be aimed at third parties.
@@ -95,7 +95,7 @@ Each attacker session is also written to Tempo as a trace.
 
 Novelty alone does not alert: any scanner gets it for free with a random token. A candidate is pushed with
 `alert="true"`, which is what the Grafana rule fires on, only if it also carries an exploit-primitive flag or was seen
-on 2+ sensors or from 3+ sources (`reasons` in the candidate). Decoy egress raises the score but has its own alert.
+on 2+ sensors or from 3+ sources (`reasons` in the candidate). Decoy egress raises the score only.
 Everything else stays in the `{job="novelty"}` queue for the dashboard.
 
 These are **candidates for a human to triage**, not confirmed zero-days. For the first `LEARN_HOURS` (24) it

@@ -23,21 +23,6 @@ groups:
           - refId: C
             datasourceUid: __expr__
             model: {refId: C, type: threshold, expression: A, conditions: [{evaluator: {type: gt, params: [0]}}]}
-      - uid: hp-egress
-        title: Honeypot container attempted outbound connection
-        condition: C
-        for: 0s
-        noDataState: OK
-        execErrState: OK
-        annotations: {summary: "A decoy tried to connect out (blocked). Something executed inside it."}
-        data:
-          - refId: A
-            datasourceUid: loki
-            relativeTimeRange: {from: 900, to: 0}
-            model: {refId: A, queryType: instant, expr: 'sum by (sensor) (count_over_time({honeypot="suricata"} |= "HONEYPOT EGRESS ATTEMPT" [15m]))'}
-          - refId: C
-            datasourceUid: __expr__
-            model: {refId: C, type: threshold, expression: A, conditions: [{evaluator: {type: gt, params: [0]}}]}
       - uid: hp-silent
         title: Sensor silent
         condition: C
