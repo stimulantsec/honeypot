@@ -12,5 +12,5 @@ distributor: {ring: {instance_addr: 127.0.0.1, kvstore: {store: memberlist}}}
 ingester: {ring: {instance_addr: 127.0.0.1, kvstore: {store: memberlist}, replication_factor: 1}}
 ruler_storage: {backend: filesystem, filesystem: {dir: /data/rules}}
 store_gateway: {sharding_ring: {replication_factor: 1}}
-limits: {compactor_blocks_retention_period: 90d}
+limits: {compactor_blocks_retention_period: 0}  # 0 = keep forever
 usage_stats: {enabled: false}

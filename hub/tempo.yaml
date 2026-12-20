@@ -11,6 +11,6 @@ storage:
     local: {path: /var/tempo/blocks}
     wal: {path: /var/tempo/wal}
 usage_report: {reporting_enabled: false}
-# Tempo 3 moved compaction/retention to the backend scheduler/worker; set both so 30d holds.
-backend_scheduler: {provider: {compaction: {compaction: {block_retention: 720h}}}}
-backend_worker: {compaction: {block_retention: 720h}}
+# Tempo 3 moved compaction/retention to the backend scheduler/worker; set both so 90d holds.
+backend_scheduler: {provider: {compaction: {compaction: {block_retention: 2160h}}}}
+backend_worker: {compaction: {block_retention: 2160h}}
