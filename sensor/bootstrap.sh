@@ -71,7 +71,29 @@ ExecStart=/opt/honeypot/up.sh
 [Install]
 WantedBy=multi-user.target
 UNIT
+# IDS rules are the "known exploit" list the analyzer relies on: refresh daily and reload without dropping capture.
+cat > /etc/systemd/system/honeypot-rules.service <<UNIT
+[Unit]
+Description=Refresh honeypot IDS rules
+After=honeypot.service
+[Service]
+Type=oneshot
+WorkingDirectory=/opt/honeypot
+ExecStart=$(command -v docker) compose run --rm rules
+ExecStart=$(command -v docker) compose exec -T suricata suricatasc -c reload-rules
+UNIT
+cat > /etc/systemd/system/honeypot-rules.timer <<UNIT
+[Unit]
+Description=Daily honeypot IDS rule refresh
+[Timer]
+OnCalendar=daily
+RandomizedDelaySec=6h
+Persistent=true
+[Install]
+WantedBy=timers.target
+UNIT
 systemctl daemon-reload
 systemctl enable -q honeypot.service
+systemctl enable -q --now honeypot-rules.timer
 ./up.sh
 echo "sensor $SENSOR up (runtime: $HP_RUNTIME)"

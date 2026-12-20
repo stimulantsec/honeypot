@@ -39,7 +39,7 @@ revocation list, so to revoke one: new `pki/`, `ca-init`, redeploy.
 ## Prebuilt custom images
 
 The analyzer, catchall, and fetcher use prebuilt images from GHCR; third-party images are unchanged. Both
-Compose projects default to tag `0.3.2`. Set `HONEYPOT_IMAGE_TAG` to select another tag, or
+Compose projects default to tag `0.3.4`. Set `HONEYPOT_IMAGE_TAG` to select another tag, or
 `HONEYPOT_IMAGE_REGISTRY` to select a different registry/namespace.
 
 | Component | Repository |
@@ -49,7 +49,7 @@ Compose projects default to tag `0.3.2`. Set `HONEYPOT_IMAGE_TAG` to select anot
 | Sensor fetcher | `ghcr.io/stimulantsec/honeypot-fetcher` |
 
 ```sh
-./build-images.sh 0.3.2         # build the current architecture and load it into Docker
+./build-images.sh 0.3.4         # build the current architecture and load it into Docker
 PUSH=1 ./build-images.sh 0.1.1  # build linux/amd64 + linux/arm64 and push
 ```
 
@@ -99,6 +99,19 @@ Everything else stays in the `{job="novelty"}` queue for the dashboard.
 
 These are **candidates for a human to triage**, not confirmed zero-days. For the first `LEARN_HOURS` (24) it
 only learns. Tune with `NOVELTY_THRESHOLD`.
+
+## LLM labelling
+
+Off by default. Put `OPENROUTER_API_KEY=<key>` in `hub/.env` and the analyzer asks a model (`LLM_MODEL`, default
+`anthropic/claude-sonnet-5.5`, via [OpenRouter](https://openrouter.ai)) to label each candidate: a one-sentence `summary`
+and a `verdict` of `scanner`, `commodity`, `interesting` or `unknown`. The dashboard table hides the first two unless
+they alerted; `interesting` adds the alert reason `llm`. The model reads attacker-written text, so it can add an alert
+but never remove one. Safety filters decline the most attack-like payloads: those are retried on `LLM_FALLBACK`
+(default `anthropic/claude-haiku-5.5`) and marked `declined` if that refuses too. A malformed answer leaves the
+candidate unlabelled.
+
+This sends captured payloads (first 1500 bytes, IPv4 addresses masked) to OpenRouter and the model's provider, with
+ports, flags, IDS signature names and counts; no source IPs or sensor names. At most `LLM_MAX_PER_PASS` (50) candidates per pass.
 
 ## AbuseIPDB reporting
 

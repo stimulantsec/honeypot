@@ -38,7 +38,7 @@ services:
       - ./grafana/dashboards:/var/lib/grafana/dashboards:ro
       - grafana:/var/lib/grafana
   analyzer:
-    image: ${HONEYPOT_IMAGE_REGISTRY:-ghcr.io/stimulantsec}/honeypot-analyzer:${HONEYPOT_IMAGE_TAG:-0.3.2}
+    image: ${HONEYPOT_IMAGE_REGISTRY:-ghcr.io/stimulantsec}/honeypot-analyzer:${HONEYPOT_IMAGE_TAG:-0.3.4}
     restart: unless-stopped
     environment:
       LEARN_HOURS: ${LEARN_HOURS:-24}
@@ -46,5 +46,8 @@ services:
       ABUSEIPDB_KEY: ${ABUSEIPDB_KEY:-}  # set in .env to report attacker IPs; empty = off
       ABUSEIPDB_EXCLUDE: ${ABUSEIPDB_EXCLUDE:-}
       ABUSEIPDB_DAILY_MAX: ${ABUSEIPDB_DAILY_MAX:-}
+      OPENROUTER_API_KEY: ${OPENROUTER_API_KEY:-}  # set to have an LLM label novelty candidates; empty = off, nothing is sent
+      LLM_MODEL: ${LLM_MODEL:-}  # OpenRouter model id; default anthropic/claude-sonnet-5.5
+      LLM_FALLBACK: ${LLM_FALLBACK:-}  # used when LLM_MODEL declines a payload; default anthropic/claude-haiku-5.5, "none" = off
     volumes: ["analyzer:/data"]
 volumes: {loki: {}, mimir: {}, tempo: {}, grafana: {}, analyzer: {}}

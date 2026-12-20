@@ -2288,7 +2288,7 @@
     {
       "type": "table",
       "title": "Novelty candidates",
-      "description": "Analyzer triage queue. Only rows with something in \"Alerted for\" fired the alert; [] is queue-only. Hover a cell to inspect the full value.",
+      "description": "Analyzer triage queue. \"Verdict\" and \"What it is\" come from the LLM (empty if labelling is off or it declined). Rows the LLM called scanner or commodity are hidden unless they alerted; set \"Hide novelty verdicts\" to none to see everything. Only rows with something in \"Alerted for\" fired the alert.",
       "datasource": {
         "type": "loki",
         "uid": "${DS_LOKI}"
@@ -2296,7 +2296,7 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "{job=\"novelty\"}",
+          "expr": "{job=\"novelty\"} | json verdict=\"verdict\" | verdict!~\"${novelty_hide:raw}\" or alert=\"true\"",
           "datasource": {
             "type": "loki",
             "uid": "${DS_LOKI}"
@@ -2321,16 +2321,19 @@
             "indexByName": {
               "Time": 0,
               "reasons": 1,
-              "score": 2,
-              "novelty": 3,
-              "anomaly": 4,
-              "count": 5,
-              "flags": 6,
-              "ports": 7,
-              "sensors": 8,
-              "ips": 9,
-              "ids_signatures": 10,
-              "hash": 11
+              "score": 5,
+              "novelty": 6,
+              "anomaly": 7,
+              "count": 8,
+              "flags": 9,
+              "ports": 10,
+              "sensors": 11,
+              "ips": 12,
+              "ids_signatures": 13,
+              "hash": 14,
+              "sample": 4,
+              "verdict": 2,
+              "summary": 3
             },
             "excludeByName": {},
             "renameByName": {
@@ -2344,7 +2347,10 @@
               "ips": "Sources",
               "ids_signatures": "IDS signatures",
               "hash": "Template",
-              "reasons": "Alerted for"
+              "reasons": "Alerted for",
+              "sample": "Payload",
+              "verdict": "Verdict",
+              "summary": "What it is"
             }
           }
         },
@@ -2355,6 +2361,9 @@
               "names": [
                 "Time",
                 "Alerted for",
+                "Verdict",
+                "What it is",
+                "Payload",
                 "Score",
                 "Novelty",
                 "Anomaly",
@@ -2440,6 +2449,42 @@
               {
                 "id": "custom.width",
                 "value": 130
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Alerted for"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 300
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Payload"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 420
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "What it is"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 420
               }
             ]
           }
@@ -2794,6 +2839,31 @@
         "current": {
           "text": "",
           "value": ""
+        }
+      },
+      {
+        "name": "novelty_hide",
+        "label": "Hide novelty verdicts",
+        "type": "custom",
+        "query": "scanner|commodity,none",
+        "multi": false,
+        "includeAll": false,
+        "options": [
+          {
+            "text": "scanner|commodity",
+            "value": "scanner|commodity",
+            "selected": true
+          },
+          {
+            "text": "none",
+            "value": "none",
+            "selected": false
+          }
+        ],
+        "current": {
+          "text": "scanner|commodity",
+          "value": "scanner|commodity",
+          "selected": true
         }
       }
     ]

@@ -30,6 +30,7 @@ sensor/                Sensor Docker Compose project (deployed to /opt/honeypot 
   bootstrap.sh         Turns a fresh Debian/Ubuntu box into a sensor (run by `hpctl deploy`)
   firewall.sh          iptables: containment (decoys cannot originate) + catch-all DNAT
   up.sh                Start/refresh sensor: firewall → compose up → restart → firewall
+                       (IDS rules also refresh daily: honeypot-rules.timer, installed by bootstrap.sh, reloads Suricata live)
   catchall/            Python listener on every unassigned TCP port (+ a few UDP); TLS termination; canned replies; payload capture
   fetcher/             Python: downloads URLs decoys were told to fetch; stores by sha256; never executes
   suricata/            IDS config (hp.yaml) and local rules
@@ -67,8 +68,12 @@ test/
 - The only public port on the hub is alloy :4317 with mutual TLS. Grafana binds to 127.0.0.1 (SSH tunnel).
 - `hpctl deploy` assumes a dedicated box: it rewrites `/etc/docker/daemon.json`, moves sshd to port 64295,
   and restricts that port to the deployer's IP (`ADMIN_CIDR` to override). `KEEP_SSH=1` leaves sshd alone.
-- The analyzer's only call outside the hub is to AbuseIPDB, and only when `ABUSEIPDB_KEY` is set: source IP,
-  category numbers and a summary comment. Never payloads, credentials, or anything identifying a sensor.
+- The analyzer calls outside the hub in two cases only, each off until its key is set. AbuseIPDB (`ABUSEIPDB_KEY`): source IP,
+  category numbers and a summary comment; never payloads, credentials, or anything identifying a sensor. OpenRouter
+  (`OPENROUTER_API_KEY`): one novelty candidate per call, i.e. its payload (first 1500 bytes, IPv4 addresses masked; it can
+  still hold credentials or hostnames an attacker typed), ports, flags, IDS signature names and counts; never source IPs or sensor names.
+- The LLM reads attacker-written text. Its answer is validated against a fixed shape and may add an alert reason (`llm`), never
+  remove one or drop a candidate.
 - The catchall's UDP listener never replies (sources are spoofable; any answer makes the sensor a reflector), and
   UDP is DNATed for a fixed port list only, so host UDP services keep working.
 - Nothing captured is ever executed. Analyzer output is a triage queue of candidates, not confirmed threats.
@@ -84,6 +89,7 @@ test/
   (9000001 is the egress alarm).
 - **Change analyzer tuning**: env vars `NOVELTY_THRESHOLD`, `LEARN_HOURS`, `ANALYZER_INTERVAL` in
   `hub/compose.yaml`. The analyzer stores state in a SQLite DB at `/data/analyzer.db`.
+- **LLM labelling**: `OPENROUTER_API_KEY`, `LLM_MODEL`, `LLM_FALLBACK`, `LLM_MAX_PER_PASS` in `hub/.env`.
 - **AbuseIPDB reporting**: `ABUSEIPDB_KEY`, `ABUSEIPDB_EXCLUDE` (own CIDRs), `ABUSEIPDB_DAILY_MAX` in `hub/.env`.
 - **Load alert rules into another Grafana** (e.g. one where only the dashboard was imported):
   `GRAFANA_URL=... GRAFANA_TOKEN=... hub/push-rules.sh`. The UI importer only takes Prometheus-format rules.

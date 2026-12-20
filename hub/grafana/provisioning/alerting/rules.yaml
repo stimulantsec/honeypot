@@ -12,12 +12,14 @@ groups:
         for: 0s
         noDataState: OK
         execErrState: OK
-        annotations: {summary: "Novel payload with an exploit primitive, or spread across sources/sensors. See {job=\"novelty\", alert=\"true\"} in Loki."}
+        annotations:
+          summary: 'Novel payload, alerted for {{ $labels.reasons }}: ports {{ $labels.ports }} on {{ $labels.sensors }}, from {{ $labels.ips }}'
+          description: 'LLM: {{ $labels.verdict }} {{ $labels.what }} -- Payload (first 300 bytes): {{ $labels.sample }} -- full record in Loki: {job="novelty"} |= "{{ $labels.hash }}"'
         data:
           - refId: A
             datasourceUid: loki
             relativeTimeRange: {from: 900, to: 0}
-            model: {refId: A, queryType: instant, expr: 'sum(count_over_time({job="novelty", alert="true"}[15m]))'}
+            model: {refId: A, queryType: instant, expr: 'sum by (hash, reasons, verdict, what, ports, sensors, ips, sample) (count_over_time({job="novelty", alert="true"} | json hash="hash", reasons="reasons", ports="ports", sensors="sensors", ips="ips", sample="sample", verdict="verdict", what="summary" | label_format sample=`{{ .sample | trunc 300 }}`, ips=`{{ .ips | trunc 200 }}` [15m]))'}
           - refId: C
             datasourceUid: __expr__
             model: {refId: C, type: threshold, expression: A, conditions: [{evaluator: {type: gt, params: [0]}}]}
