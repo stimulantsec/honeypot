@@ -268,7 +268,7 @@
     {
       "type": "stat",
       "title": "Novelty candidates",
-      "description": "Payloads the analyzer ranked as novel. Triage queue, not confirmed threats.",
+      "description": "Queued: every payload the analyzer ranked as novel (triage queue). Alerted: the ones that also carry an exploit primitive or spread across sensors/sources, which is what the alert rule fires on.",
       "datasource": {
         "type": "loki",
         "uid": "${DS_LOKI}"
@@ -280,7 +280,17 @@
           "datasource": {
             "type": "loki",
             "uid": "${DS_LOKI}"
-          }
+          },
+          "legendFormat": "Queued"
+        },
+        {
+          "refId": "B",
+          "expr": "sum(count_over_time({job=\"novelty\", alert=\"true\"}[$__interval]))",
+          "datasource": {
+            "type": "loki",
+            "uid": "${DS_LOKI}"
+          },
+          "legendFormat": "Alerted"
         }
       ],
       "fieldConfig": {
@@ -301,7 +311,7 @@
         },
         "graphMode": "area",
         "colorMode": "value",
-        "textMode": "value",
+        "textMode": "value_and_name",
         "justifyMode": "center"
       },
       "id": 7,
@@ -2278,7 +2288,7 @@
     {
       "type": "table",
       "title": "Novelty candidates",
-      "description": "Analyzer triage queue, highest score first within each run. Hover a cell to inspect the full value.",
+      "description": "Analyzer triage queue. Only rows with something in \"Alerted for\" fired the alert; [] is queue-only. Hover a cell to inspect the full value.",
       "datasource": {
         "type": "loki",
         "uid": "${DS_LOKI}"
@@ -2310,16 +2320,17 @@
           "options": {
             "indexByName": {
               "Time": 0,
-              "score": 1,
-              "novelty": 2,
-              "anomaly": 3,
-              "count": 4,
-              "flags": 5,
-              "ports": 6,
-              "sensors": 7,
-              "ips": 8,
-              "ids_signatures": 9,
-              "hash": 10
+              "reasons": 1,
+              "score": 2,
+              "novelty": 3,
+              "anomaly": 4,
+              "count": 5,
+              "flags": 6,
+              "ports": 7,
+              "sensors": 8,
+              "ips": 9,
+              "ids_signatures": 10,
+              "hash": 11
             },
             "excludeByName": {},
             "renameByName": {
@@ -2332,7 +2343,8 @@
               "sensors": "Sensors",
               "ips": "Sources",
               "ids_signatures": "IDS signatures",
-              "hash": "Template"
+              "hash": "Template",
+              "reasons": "Alerted for"
             }
           }
         },
@@ -2342,6 +2354,7 @@
             "include": {
               "names": [
                 "Time",
+                "Alerted for",
                 "Score",
                 "Novelty",
                 "Anomaly",
@@ -2696,20 +2709,20 @@
   "annotations": {
     "list": [
       {
-        "name": "Novelty candidates",
+        "name": "Novelty alerts",
         "enable": true,
         "iconColor": "yellow",
         "datasource": {
           "type": "loki",
           "uid": "${DS_LOKI}"
         },
-        "expr": "{job=\"novelty\"} | json",
+        "expr": "{job=\"novelty\", alert=\"true\"} | json",
         "target": {
           "refId": "Anno",
-          "expr": "{job=\"novelty\"} | json"
+          "expr": "{job=\"novelty\", alert=\"true\"} | json"
         },
         "titleFormat": "Novel payload",
-        "textFormat": "score {{score}} \u00b7 ports {{ports}} \u00b7 {{flags}}"
+        "textFormat": "{{reasons}} \u00b7 score {{score}} \u00b7 ports {{ports}}"
       }
     ]
   },
