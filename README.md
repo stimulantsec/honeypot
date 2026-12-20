@@ -37,7 +37,7 @@ revocation list, so to revoke one: new `pki/`, `ca-init`, redeploy.
 ## Prebuilt custom images
 
 The analyzer, catchall, and fetcher use prebuilt images from GHCR; third-party images are unchanged. Both
-Compose projects default to tag `0.1.0`. Set `HONEYPOT_IMAGE_TAG` to select another tag, or
+Compose projects default to tag `0.2.0`. Set `HONEYPOT_IMAGE_TAG` to select another tag, or
 `HONEYPOT_IMAGE_REGISTRY` to select a different registry/namespace.
 
 | Component | Repository |
@@ -47,7 +47,7 @@ Compose projects default to tag `0.1.0`. Set `HONEYPOT_IMAGE_TAG` to select anot
 | Sensor fetcher | `ghcr.io/stimulantsec/honeypot-fetcher` |
 
 ```sh
-./build-images.sh 0.1.0         # build the current architecture and load it into Docker
+./build-images.sh 0.2.0         # build the current architecture and load it into Docker
 PUSH=1 ./build-images.sh 0.1.1  # build linux/amd64 + linux/arm64 and push
 ```
 
