@@ -46,11 +46,13 @@ VEC = HashingVectorizer(analyzer="char", ngram_range=(3, 5), n_features=2**18, a
 
 MASKS = [(re.compile(r"\b\d{1,3}(?:\.\d{1,3}){3}\b"), "<IP>"),
          (re.compile(r"\b[0-9a-fA-F]{16,}\b"), "<HEX>"),
-         (re.compile(r"[A-Za-z0-9+/]{32,}={0,2}"), "<B64>"),
+         (re.compile(r"[A-Za-z0-9+/_-]{32,}={0,2}"), "<B64>"),  # _ and - : base64url tokens
+         # Random names (scanner canary paths, session ids): 8+ word characters mixing letters and digits.
+         (re.compile(r"\b(?=[A-Za-z_]*\d)(?=[\d_]*[A-Za-z])\w{8,}\b", re.A), "<ID>"),
          (re.compile(r"\d+"), "<N>")]
 FLAGS = {
-    "shell": re.compile(r"[;|`&]\s*(?:wget|curl|sh|bash|nc|busybox|chmod|tftp|python|perl)\b|\$\(|/bin/(?:ba)?sh"),
-    "lookup": re.compile(r"\$\{[^}]{0,200}[:}]"),
+    "shell": re.compile(r"[;|`&]\s*(?:wget|curl|sh|bash|nc|busybox|chmod|tftp|python|perl)\b|\$\(\s*[A-Za-z/.]{2}|/bin/(?:ba)?sh"),  # 2 letters: bare "$(" turns up in binary by chance
+    "lookup": re.compile(r"\$\{[ -|~]{0,200}[:}]"),  # printable only, same reason
     "traversal": re.compile(r"(?i)\.\./|%2e%2e|\.\.%2f|\.\.\\"),
     "deserialize": re.compile(r"\xac\xed\x00\x05|rO0AB|O:\d+:\"|\x80[\x02-\x05].{0,40}reduce|ysoserial"),
     "shellcode": re.compile(r"\x90{8,}|(?:%u[0-9a-fA-F]{4}){4,}|(?:\\x[0-9a-fA-F]{2}){8,}"),
@@ -60,21 +62,44 @@ FLAGS = {
 # Only signatures naming a specific vulnerability or malware family make a payload "known". Generic ones
 # ("curl user agent", "wget in POST body") also fire on brand-new exploits, so they are shown but don't suppress.
 KNOWN_SIG = re.compile(r"CVE-\d{4}-\d+|^(?:ET|ETPRO|GPL) (?:EXPLOIT|EXPLOIT_KIT|MALWARE|WEB_SPECIFIC_APPS|WORM|TROJAN)\b")
+# Scanners probe with made-up methods ("ZYQC / HTTP/1.1"), a fresh one each time.
+RANDOM_METHOD = re.compile(r"^(?!(?:GET|POST|HEAD|PUT|DELETE|OPTIONS|PATCH|CONNECT|TRACE|PROPFIND|PROPPATCH|MKCOL|COPY|MOVE|LOCK|UNLOCK|SEARCH) )[A-Z]+ ")
 BORING_HEADERS = {"host", "user-agent", "accept", "accept-encoding", "accept-language", "connection",
                   "content-length", "cache-control", "pragma", "upgrade-insecure-requests"}
 
 
+def entropy(text):
+    n = max(len(text), 1)
+    return -sum(c / n * math.log2(c / n) for c in Counter(text).values())
+
+
+def derand(text):
+    """Ciphertext (proxy tunnels) is different every time, comparable to nothing, and matches FLAGS by chance."""
+    head, sep, body = text.partition("\r\n\r\n")
+    if len(body) >= 64 and entropy(body) > 0.9 * math.log2(min(len(body), 256)):  # near-maximal for its length
+        return head + sep + "<RAND>"
+    return text
+
+
 def flags(text):
+    text = derand(text)
     return [k for k, rx in FLAGS.items() if rx.search(text)]
+
+
+def reasons(flags, n_sensors, n_ips):
+    """Why a novel payload deserves an alert. Novelty alone is free (any random token); these are not.
+    Egress is not one: it is per sensor, not per payload, and a busy sensor has some in most passes (it has its own alert)."""
+    return flags + ["multi_sensor"] * (n_sensors >= 2) + ["multi_source"] * (n_ips >= 3)
 
 
 def normalize(text):
     """Payload -> template: drop routine HTTP headers, mask volatile tokens."""
+    text = derand(text)
     head, sep, body = text.partition("\r\n\r\n")
     lines = head.split("\r\n")
     if re.match(r"[A-Z]+ \S+ HTTP/", lines[0]):
         # Routine headers would make every HTTP request look alike; keep them only if weaponised.
-        lines = [re.sub(r" HTTP/[\d.]+$", "", lines[0])] + [l for l in lines[1:] if l.split(":")[0].lower() not in BORING_HEADERS or flags(l)]
+        lines = [RANDOM_METHOD.sub("<METHOD> ", re.sub(r" HTTP/[\d.]+$", "", lines[0]))] + [l for l in lines[1:] if l.split(":")[0].lower() not in BORING_HEADERS or flags(l)]
         text = "\r\n".join(lines) + sep + body
     for rx, rep in MASKS:
         text = rx.sub(rep, text)
@@ -83,7 +108,7 @@ def normalize(text):
 
 def features(text, port):
     n = max(len(text), 1)
-    ent = -sum(c / n * math.log2(c / n) for c in Counter(text).values())
+    ent = entropy(text)
     printable = sum(32 <= ord(c) < 127 for c in text) / n
     f = flags(text)
     return [math.log1p(n), ent, printable, math.log1p(port), float(port < 1024)] + [float(k in f) for k in FLAGS]
@@ -318,7 +343,8 @@ def run_once(db, now=None):
 
     def candidate(h, g, novelty, anomaly, prio, cluster=None):
         return {"hash": h, "score": prio, "novelty": round(float(novelty), 3), "anomaly": round(float(anomaly), 3),
-                "flags": g["flags"], "ports": sorted(g["ports"]), "sensors": sorted(g["sensors"]), "ips": sorted(g["ips"]),
+                "flags": g["flags"], "reasons": reasons(g["flags"], len(g["sensors"]), len(g["ips"])),
+                "ports": sorted(g["ports"]), "sensors": sorted(g["sensors"]), "ips": sorted(g["ips"]),
                 "count": g["count"], "cluster": cluster, "ids_signatures": sorted(g["sigs"]), "trace_ids": g["traces"][:3], "sample": g["sample"]}
 
     if new:
@@ -352,11 +378,13 @@ def run_once(db, now=None):
         out = []
     if out:
         out.sort(key=lambda c: -c["score"])
-        http(f"{LOKI}/loki/api/v1/push", {"streams": [{"stream": {"job": "novelty"},
-                                                      "values": [[str(now), json.dumps(c)] for c in out]}]})
+        # alert="true" is what the Grafana rule fires on; the rest is the triage queue only.
+        http(f"{LOKI}/loki/api/v1/push", {"streams": [
+            {"stream": {"job": "novelty", "alert": a}, "values": [[str(now), json.dumps(c)] for c in out if bool(c["reasons"]) == (a == "true")]}
+            for a in {str(bool(c["reasons"])).lower() for c in out}]})
     if sessions:
         push_traces(sessions)
-    push_metrics(now, {"honeypot_novelty_candidates": len(out),
+    push_metrics(now, {"honeypot_novelty_candidates": len(out), "honeypot_novelty_alerts": sum(bool(c["reasons"]) for c in out),
                        "honeypot_novelty_max_score": max((c["score"] for c in out), default=0),
                        "honeypot_analyzer_events": n_events, "honeypot_analyzer_new_templates": len(new),
                        "honeypot_analyzer_learning": int(learning)})

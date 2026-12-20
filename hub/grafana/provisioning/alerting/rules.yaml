@@ -12,12 +12,12 @@ groups:
         for: 0s
         noDataState: OK
         execErrState: OK
-        annotations: {summary: "Analyzer flagged a payload unlike anything seen before. See {job=\"novelty\"} in Loki."}
+        annotations: {summary: "Novel payload with an exploit primitive, or spread across sources/sensors. See {job=\"novelty\", alert=\"true\"} in Loki."}
         data:
           - refId: A
             datasourceUid: loki
             relativeTimeRange: {from: 900, to: 0}
-            model: {refId: A, queryType: instant, expr: 'sum(count_over_time({job="novelty"}[15m]))'}
+            model: {refId: A, queryType: instant, expr: 'sum(count_over_time({job="novelty", alert="true"}[15m]))'}
           - refId: C
             datasourceUid: __expr__
             model: {refId: C, type: threshold, expression: A, conditions: [{evaluator: {type: gt, params: [0]}}]}
