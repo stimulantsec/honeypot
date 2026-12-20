@@ -19,12 +19,17 @@ jump filter DOCKER-USER -j HP-FWD
 jump filter INPUT -j HP-IN
 
 # Catch-all: every TCP port nothing else claims goes to the catchall container, port preserved.
+# UDP only for a fixed list (same as UDP_PORTS in catchall.py): a blanket rule would take the host's own UDP services (a VPN, say).
+UDP_PORTS=53,123,161,389,1900,11211
 chain nat HP-CATCHALL
 ip=$(docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' honeypot-catchall-1 2>/dev/null || true)
 if [[ $ip =~ ^[0-9.]+$ ]]; then  # a stopped container reports no (or a placeholder) address
   [[ ${MOVE_SSH:-0} == 1 ]] && iptables -t nat -A HP-CATCHALL -p tcp --dport "$MGMT_PORT" -j RETURN
   iptables -t nat -A HP-CATCHALL -p tcp -j DNAT --to-destination "$ip"
   iptables -A HP-FWD -o $BR -d "$ip" -p tcp -j ACCEPT
+  iptables -t nat -A HP-CATCHALL -p udp -m multiport --dports $UDP_PORTS -j DNAT --to-destination "$ip"
+  iptables -A HP-FWD -o $BR -d "$ip" -p udp -m multiport --dports $UDP_PORTS -j ACCEPT
 fi
 # Appended, so Docker's own published-port rules (cowrie, dionaea) win.
 JUMP_OP=-A jump nat PREROUTING -i "$EXT_IF" -p tcp -m addrtype --dst-type LOCAL -j HP-CATCHALL
+JUMP_OP=-A jump nat PREROUTING -i "$EXT_IF" -p udp -m addrtype --dst-type LOCAL -j HP-CATCHALL

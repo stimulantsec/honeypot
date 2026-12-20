@@ -20,7 +20,7 @@ services:
     <<: *decoy
     image: cowrie/cowrie:latest
     environment: {COWRIE_TELNET_ENABLED: "yes"}
-    ports: ["22:2222", "23:2223"]
+    ports: ["22:2222", "2222:2222", "23:2223", "2323:2223"]
     volumes: ["cowrie:/cowrie/cowrie-git/var"]
 
   dionaea-init:  # the image expects these to exist in its data dir; a fresh volume lacks them
@@ -41,12 +41,13 @@ services:
 
   catchall:  # every other TCP port (DNAT in firewall.sh)
     <<: *decoy
-    image: ${HONEYPOT_IMAGE_REGISTRY:-ghcr.io/stimulantsec}/honeypot-catchall:${HONEYPOT_IMAGE_TAG:-0.2.0}
+    image: ${HONEYPOT_IMAGE_REGISTRY:-ghcr.io/stimulantsec}/honeypot-catchall:${HONEYPOT_IMAGE_TAG:-0.3.0}
     ulimits: {nofile: 200000}
+    environment: {PORTS: "${CATCHALL_PORTS:-1-65535}"}  # e.g. 1-10000,37215: unlisted ports refuse; saves memory
     volumes: ["catchall:/log"]
 
   fetcher:  # downloads what decoys were told to wget/curl, stores by sha256, never executes. Not on docker0: needs egress.
-    image: ${HONEYPOT_IMAGE_REGISTRY:-ghcr.io/stimulantsec}/honeypot-fetcher:${HONEYPOT_IMAGE_TAG:-0.2.0}
+    image: ${HONEYPOT_IMAGE_REGISTRY:-ghcr.io/stimulantsec}/honeypot-fetcher:${HONEYPOT_IMAGE_TAG:-0.3.0}
     network_mode: host
     restart: unless-stopped
     cap_drop: [ALL]

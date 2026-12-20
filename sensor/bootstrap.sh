@@ -52,6 +52,7 @@ cat > .env <<ENV
 SENSOR=$SENSOR
 HUB_ADDR=$HUB_ADDR
 HP_RUNTIME=$HP_RUNTIME
+CATCHALL_PORTS=${CATCHALL_PORTS:-}
 EXT_IF=$(ip -o route get 1.1.1.1 | sed -n 's/.* dev \([^ ]*\).*/\1/p')
 MGMT_PORT=$MGMT_PORT
 MOVE_SSH=$MOVE_SSH

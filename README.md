@@ -5,9 +5,9 @@ in Loki/Grafana/Tempo/Mimir, and an analyzer ranks payloads that look like nothi
 
 ```
  internet ──► SENSOR (any Debian/Ubuntu box, N of them)      HUB (one box)
-              ├ cowrie     22,23           ┐ gVisor sandbox,  ├ alloy  :4317 OTLP, client cert required  ◄─ only public port
+              ├ cowrie     22,23,2222,2323 ┐ gVisor sandbox,  ├ alloy  :4317 OTLP, client cert required  ◄─ only public port
               ├ dionaea    21,445,1433,…   │ no caps, ro fs,  ├ loki / mimir / tempo
-              ├ catchall   every other TCP ┘ egress dropped   ├ grafana (127.0.0.1:3000, use an SSH tunnel)
+              ├ catchall   other TCP, UDP  ┘ egress dropped   ├ grafana (127.0.0.1:3000, use an SSH tunnel)
               ├ suricata   IDS + rolling pcap                 └ analyzer (novelty scoring)
               ├ fetcher    retrieves URLs decoys were told to download
               └ alloy      ships logs + host metrics ──mTLS──►
@@ -30,6 +30,8 @@ scp -r hub user@hub:honeypot-hub && ssh user@hub 'cd honeypot-hub && docker comp
 sshd to port 64295 (`MGMT_PORT`) and allows that port only from the address you deployed from
 (`ADMIN_CIDR=1.2.3.0/24` to override — set it if your IP changes, or you lock yourself out).
 `KEEP_SSH=1` leaves sshd alone. `REQUIRE_GVISOR=1` fails instead of falling back to runc.
+`CATCHALL_PORTS=1-10000,37215` limits the catch-all to those TCP ports (others refuse); under gVisor each
+listening port costs about 6 KB, so all 65,535 is roughly 400 MB and `1-10000` roughly 80 MB.
 
 The CA key stays in `./pki` on the operator machine. A stolen sensor cert can only push data; there is no
 revocation list, so to revoke one: new `pki/`, `ca-init`, redeploy.
@@ -37,7 +39,7 @@ revocation list, so to revoke one: new `pki/`, `ca-init`, redeploy.
 ## Prebuilt custom images
 
 The analyzer, catchall, and fetcher use prebuilt images from GHCR; third-party images are unchanged. Both
-Compose projects default to tag `0.2.0`. Set `HONEYPOT_IMAGE_TAG` to select another tag, or
+Compose projects default to tag `0.3.0`. Set `HONEYPOT_IMAGE_TAG` to select another tag, or
 `HONEYPOT_IMAGE_REGISTRY` to select a different registry/namespace.
 
 | Component | Repository |
@@ -47,7 +49,7 @@ Compose projects default to tag `0.2.0`. Set `HONEYPOT_IMAGE_TAG` to select anot
 | Sensor fetcher | `ghcr.io/stimulantsec/honeypot-fetcher` |
 
 ```sh
-./build-images.sh 0.2.0         # build the current architecture and load it into Docker
+./build-images.sh 0.3.0         # build the current architecture and load it into Docker
 PUSH=1 ./build-images.sh 0.1.1  # build linux/amd64 + linux/arm64 and push
 ```
 
@@ -73,7 +75,7 @@ The target needs datasources with UIDs `loki` and `mimir`. Either way, alerts ar
 | suricata | flows, HTTP, DNS, TLS (JA3/JA4), SSH, SMB, files seen, ET Open alerts with payload; full pcap ring |
 | cowrie | credentials, commands, TTY logs, client fingerprints, uploads (SFTP/scp/redirects) |
 | dionaea | FTP/SMB/MSSQL/MySQL/MQTT/SIP sessions, credentials, binaries pushed over SMB etc. |
-| catchall | every connection to any other TCP port: first 64 KB (TLS decrypted), sha256; streams over 64 KB saved whole (32 MB each, 5 GB budget) |
+| catchall | every connection to any other TCP port: first 64 KB (TLS decrypted), sha256; streams over 64 KB saved whole (32 MB each, 5 GB budget). Canned replies draw out the next stage: greetings on SMTP/POP3/IMAP/VNC, `+OK` on Redis, JSON stubs for the Docker API, Elasticsearch, YARN, kubelet and Jupyter. UDP datagrams to 53, 123, 161, 389, 1900 and 11211 are recorded (`proto: udp`) and never answered |
 | fetcher | URLs from `wget`/`curl`/… commands sent to decoys, downloaded from the sensor and stored by sha256 (`{honeypot="malware"}`) |
 | egress alarm | any connection a decoy tries to start (all blocked) — `HONEYPOT EGRESS ATTEMPT` |
 

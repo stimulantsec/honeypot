@@ -38,7 +38,7 @@ services:
       - ./grafana/dashboards:/var/lib/grafana/dashboards:ro
       - grafana:/var/lib/grafana
   analyzer:
-    image: ${HONEYPOT_IMAGE_REGISTRY:-ghcr.io/stimulantsec}/honeypot-analyzer:${HONEYPOT_IMAGE_TAG:-0.2.0}
+    image: ${HONEYPOT_IMAGE_REGISTRY:-ghcr.io/stimulantsec}/honeypot-analyzer:${HONEYPOT_IMAGE_TAG:-0.3.0}
     restart: unless-stopped
     environment:
       LEARN_HOURS: ${LEARN_HOURS:-24}

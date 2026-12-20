@@ -30,7 +30,7 @@ sensor/                Sensor Docker Compose project (deployed to /opt/honeypot 
   bootstrap.sh         Turns a fresh Debian/Ubuntu box into a sensor (run by `hpctl deploy`)
   firewall.sh          iptables: containment (decoys cannot originate) + catch-all DNAT
   up.sh                Start/refresh sensor: firewall → compose up → restart → firewall
-  catchall/            Python TCP listener on every unassigned port; TLS termination; payload capture
+  catchall/            Python listener on every unassigned TCP port (+ a few UDP); TLS termination; canned replies; payload capture
   fetcher/             Python: downloads URLs decoys were told to fetch; stores by sha256; never executes
   suricata/            IDS config (hp.yaml) and local rules
   alloy/config.alloy   Tails decoy/IDS logs + host metrics, ships to hub over mTLS
@@ -69,12 +69,17 @@ test/
   and restricts that port to the deployer's IP (`ADMIN_CIDR` to override). `KEEP_SSH=1` leaves sshd alone.
 - The analyzer's only call outside the hub is to AbuseIPDB, and only when `ABUSEIPDB_KEY` is set: source IP,
   category numbers and a summary comment. Never payloads, credentials, or anything identifying a sensor.
+- The catchall's UDP listener never replies (sources are spoofable; any answer makes the sensor a reflector), and
+  UDP is DNATed for a fixed port list only, so host UDP services keep working.
 - Nothing captured is ever executed. Analyzer output is a triage queue of candidates, not confirmed threats.
 
 ## Common tasks
 
 - **Add a new decoy service**: add it to `sensor/compose.yaml` using the `x-decoy` anchor, add its log
   path to `sensor/alloy/config.alloy` `local.file_match`, and add a label in the `honeypot` label set.
+- **Teach the catchall a protocol**: add to `BANNERS`, `LINE_REPLIES` or `HTTP_STUBS` in `sensor/catchall/catchall.py`
+  (canned bytes only). A new UDP port goes in `UDP_PORTS` there and in `sensor/firewall.sh`.
+- **Shrink the catchall's memory**: `CATCHALL_PORTS=1-10000,37215 ./hpctl deploy <name>` (default: all TCP ports).
 - **Add an IDS rule**: append to `sensor/suricata/local.rules`. Use SID >= 9000000 for local rules
   (9000001 is the egress alarm).
 - **Change analyzer tuning**: env vars `NOVELTY_THRESHOLD`, `LEARN_HOURS`, `ANALYZER_INTERVAL` in

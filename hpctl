@@ -75,7 +75,7 @@ deploy() { # deploy <name> <ssh-target> [ssh-port] | deploy --all
   # ADMIN_CIDR defaults to the address this deploy came from.
   local admin=${ADMIN_CIDR:-'${SSH_CLIENT%% *}'}
   "${sshc[@]}" "$target" "sudo env SENSOR=$name HUB_ADDR=$(cat $PKI/hub_addr) MGMT_PORT=$MGMT_PORT MOVE_SSH=$move \
-    HP_RUNTIME=${HP_RUNTIME:-} REQUIRE_GVISOR=${REQUIRE_GVISOR:-} \
+    HP_RUNTIME=${HP_RUNTIME:-} REQUIRE_GVISOR=${REQUIRE_GVISOR:-} CATCHALL_PORTS=${CATCHALL_PORTS:-} \
     ADMIN_CIDR=\"$admin\" /opt/honeypot/bootstrap.sh"
   [[ $move == 1 ]] && port=$MGMT_PORT
   touch inventory; grep -v "^$name " inventory > "$TMP/inv" || true
