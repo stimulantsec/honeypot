@@ -1,1 +1,2 @@
-alert ip 172.30.0.0/24 any -> any any (msg:"HONEYPOT EGRESS ATTEMPT"; classtype:trojan-activity; priority:1; sid:9000001; rev:1;)
+# Decoys only: 172.30.0.1 is the host side of the bridge (inbound traffic handed to a decoy), not a decoy connecting out.
+alert ip [172.30.0.0/24,!172.30.0.1] any -> !172.30.0.0/24 any (msg:"HONEYPOT EGRESS ATTEMPT"; classtype:trojan-activity; priority:1; sid:9000001; rev:2;)

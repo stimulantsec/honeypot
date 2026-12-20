@@ -19,7 +19,7 @@ groups:
           - refId: A
             datasourceUid: loki
             relativeTimeRange: {from: 900, to: 0}
-            model: {refId: A, queryType: instant, expr: 'sum by (hash, reasons, verdict, what, ports, sensors, ips, sample) (count_over_time({job="novelty", alert="true"} | json hash="hash", reasons="reasons", ports="ports", sensors="sensors", ips="ips", sample="sample", verdict="verdict", what="summary" | label_format sample=`{{ .sample | trunc 300 }}`, ips=`{{ .ips | trunc 200 }}` [15m]))'}
+            model: {refId: A, queryType: instant, expr: 'sum by (hash, reasons, verdict, what, ports, sensors, ips, sample) (count_over_time({job="novelty", alert="true"} | json hash="hash", reasons="reasons", ports="ports", sensors="sensors", ips="ips", sample="sample", verdict="verdict", what="summary" | verdict!~"scanner|commodity" | label_format sample=`{{ .sample | trunc 300 }}`, ips=`{{ .ips | trunc 200 }}` [15m]))'}
           - refId: C
             datasourceUid: __expr__
             model: {refId: C, type: threshold, expression: A, conditions: [{evaluator: {type: gt, params: [0]}}]}

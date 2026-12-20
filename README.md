@@ -40,7 +40,7 @@ revocation list, so to revoke one: new `pki/`, `ca-init`, redeploy.
 ## Prebuilt custom images
 
 The analyzer, catchall, and fetcher use prebuilt images from GHCR; third-party images are unchanged. Both
-Compose projects default to tag `0.3.6`. Set `HONEYPOT_IMAGE_TAG` to select another tag, or
+Compose projects default to tag `0.3.7`. Set `HONEYPOT_IMAGE_TAG` to select another tag, or
 `HONEYPOT_IMAGE_REGISTRY` to select a different registry/namespace.
 
 | Component | Repository |
@@ -50,7 +50,7 @@ Compose projects default to tag `0.3.6`. Set `HONEYPOT_IMAGE_TAG` to select anot
 | Sensor fetcher | `ghcr.io/stimulantsec/honeypot-fetcher` |
 
 ```sh
-./build-images.sh 0.3.6         # build the current architecture and load it into Docker
+./build-images.sh 0.3.7         # build the current architecture and load it into Docker
 PUSH=1 ./build-images.sh 0.1.1  # build linux/amd64 + linux/arm64 and push
 ```
 
@@ -106,9 +106,9 @@ only learns. Tune with `NOVELTY_THRESHOLD`.
 Off by default. Put `OPENROUTER_API_KEY=<key>` in `hub/.env` and the analyzer asks a model (`LLM_MODEL`, default
 `anthropic/claude-sonnet-5.5`, via [OpenRouter](https://openrouter.ai)) to label each candidate: a one-sentence `summary`
 and a `verdict` of `scanner`, `commodity`, `interesting` or `unknown`. The dashboard table hides the first two unless
-they alerted; `interesting` adds the alert reason `llm`. A `scanner` or `commodity` verdict cancels an alert that rests only on
-exploit-primitive flags (spread still alerts). The model reads attacker-written text, so a payload worded to look
-commodity can avoid a flag-only alert; it stays in the queue. Safety filters decline the most attack-like payloads: those are retried on `LLM_FALLBACK`
+they alerted; `interesting` adds the alert reason `llm`. A `scanner` or `commodity` verdict cancels the alert, whatever its
+reasons. The model reads attacker-written text, so a payload worded to look commodity can avoid the alert; it stays in
+the queue. Safety filters decline the most attack-like payloads: those are retried on `LLM_FALLBACK`
 (default `anthropic/claude-haiku-5.5`) and marked `declined` if that refuses too. A malformed answer leaves the
 candidate unlabelled.
 

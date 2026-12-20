@@ -73,7 +73,7 @@ test/
   (`OPENROUTER_API_KEY`): one novelty candidate per call, i.e. its payload (first 1500 bytes, IPv4 addresses masked; it can
   still hold credentials or hostnames an attacker typed), ports, flags, IDS signature names and counts; never source IPs or sensor names.
 - The LLM reads attacker-written text. Its answer is validated against a fixed shape and may add an alert reason (`llm`) or,
-  with a `scanner`/`commodity` verdict, cancel exploit-primitive reasons. It never cancels spread reasons or drops a candidate.
+  with a `scanner`/`commodity` verdict, cancel the alert. It never drops a candidate from the queue.
 - The catchall's UDP listener never replies (sources are spoofable; any answer makes the sensor a reflector), and
   UDP is DNATed for a fixed port list only, so host UDP services keep working.
 - Nothing captured is ever executed. Analyzer output is a triage queue of candidates, not confirmed threats.
