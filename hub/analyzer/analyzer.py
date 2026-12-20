@@ -5,13 +5,16 @@ Ranks payloads unlike anything seen before and not matched by an IDS signature.
 Output is a triage queue of zero-day *candidates*; it confirms nothing by itself.
 """
 import base64
+import datetime
 import hashlib
+import ipaddress
 import json
 import math
 import os
 import re
 import sqlite3
 import time
+import urllib.error
 import urllib.parse
 import urllib.request
 from collections import Counter, defaultdict
@@ -32,6 +35,11 @@ LAG_NS = 60 * 10**9      # let IDS alerts for a flow arrive before judging it
 CAMPAIGN_S = 3600        # window for the multi-sensor / multi-source boost
 EGRESS_SID = 9000001     # sensor/suricata/local.rules
 NS = 10**9
+ABUSE_KEY = os.environ.get("ABUSEIPDB_KEY", "")  # empty: nothing is reported
+ABUSE_URL = os.environ.get("ABUSEIPDB_URL", "https://api.abuseipdb.com/api/v2/report")
+ABUSE_EXCLUDE = [ipaddress.ip_network(c.strip(), strict=False)  # your own scanners; a typo here should stop startup
+                 for c in os.environ.get("ABUSEIPDB_EXCLUDE", "").split(",") if c.strip()]
+ABUSE_DAILY_MAX = int(os.environ.get("ABUSEIPDB_DAILY_MAX") or 1000)  # free-plan report limit
 
 # shortcut: brute-force similarity against every stored template, fine to ~100k; use an ANN index beyond that
 VEC = HashingVectorizer(analyzer="char", ngram_range=(3, 5), n_features=2**18, alternate_sign=False, lowercase=False)
@@ -115,8 +123,8 @@ def loki_query(q, start, end):
     while start < end:
         url = f"{LOKI}/loki/api/v1/query_range?" + urllib.parse.urlencode(
             {"query": q, "start": start, "end": end, "limit": 5000, "direction": "forward"})
-        rows = sorted((int(ts), s["stream"], line) for s in json.loads(http(url))["data"]["result"]
-                      for ts, line in s["values"])
+        rows = sorted(((int(ts), s["stream"], line) for s in json.loads(http(url))["data"]["result"]
+                      for ts, line in s["values"]), key=lambda r: r[0])  # labels are dicts: not orderable on a ts tie
         for ts, labels, line in rows:
             try:
                 yield ts, labels, json.loads(line)
@@ -165,6 +173,82 @@ def push_metrics(now, values):
             for k, v in values.items()]}]}]})
 
 
+# --- AbuseIPDB ---------------------------------------------------------------------------------
+
+def new_activity():
+    return {"logins": 0, "commands": 0, "ssh": False, "ports": set(), "flags": set(), "http": False, "last": 0}
+
+
+def abuse_reports(activity, exclude=ABUSE_EXCLUDE):
+    """Per-IP activity -> [(ip, categories, comment, ts_ns)]. The comment is public: counts, ports and flags only,
+    never attacker input or anything identifying a sensor."""
+    out = []
+    for ip, a in sorted(activity.items(), key=lambda kv: str(kv[0])):
+        try:
+            addr = ipaddress.ip_address(ip)
+        except ValueError:
+            continue
+        if not addr.is_global or any(addr in net for net in exclude):
+            continue
+        cats, parts = set(), []
+        if a["logins"]:
+            cats.add(18)  # Brute-Force
+            parts.append(f"{a['logins']} login attempts")
+        if a["commands"]:
+            cats.add(15)  # Hacking
+            parts.append(f"{a['commands']} shell commands")
+        if cats and a["ssh"]:
+            cats.add(22)
+        if a["ports"]:
+            cats.add(15 if a["flags"] else 14)  # a payload with no exploit primitive is just a probe: Port Scan
+            if "sqli" in a["flags"]:
+                cats.add(16)
+            if a["http"] and a["flags"]:
+                cats.add(21)  # Web App Attack
+            ports = sorted(a["ports"])
+            parts.append("payload to tcp/" + ",".join(map(str, ports[:10])) + ("..." if len(ports) > 10 else "")
+                         + (f" ({', '.join(sorted(a['flags']))})" if a["flags"] else ""))
+        if cats:
+            out.append((ip, ",".join(map(str, sorted(cats))), "Honeypot: " + "; ".join(parts), a["last"]))
+    return out
+
+
+def report_abuse(db, now, activity):
+    """One report per IP per 24 h. Reports that don't go out (cap, outage) are dropped, not queued."""
+    if not ABUSE_KEY:
+        return 0
+    recent = {ip for ip, in db.execute("select ip from reported where ts > ?", (now - 86400 * NS,))}
+    sent = 0
+    for ip, cats, comment, ts in abuse_reports(activity):
+        if ip in recent:
+            continue
+        if len(recent) >= ABUSE_DAILY_MAX:
+            print("abuseipdb: daily cap reached", flush=True)
+            break
+        when = datetime.datetime.fromtimestamp(ts / NS, datetime.timezone.utc).isoformat(timespec="seconds")
+        req = urllib.request.Request(ABUSE_URL, urllib.parse.urlencode(
+            {"ip": ip, "categories": cats, "comment": comment, "timestamp": when}).encode(),
+            {"Key": ABUSE_KEY, "Accept": "application/json"})
+        try:
+            urllib.request.urlopen(req, timeout=10).close()
+        except urllib.error.HTTPError as e:
+            if e.code == 422:  # this report was rejected; the next may be fine
+                print(f"abuseipdb: {ip} rejected: {e.read()[:200]!r}", flush=True)
+                continue
+            # 429 without Retry-After means "this IP was reported in the last 15 min": as good as sent.
+            if e.code != 429 or e.headers.get("Retry-After"):
+                print(f"abuseipdb: stopping this pass: {e!r}", flush=True)
+                break
+        except OSError as e:  # unreachable: don't sit through a timeout per IP
+            print(f"abuseipdb: stopping this pass: {e!r}", flush=True)
+            break
+        db.execute("insert or replace into reported values (?, ?)", (ip, now))
+        db.commit()
+        recent.add(ip)
+        sent += 1
+    return sent
+
+
 # --- one pass ----------------------------------------------------------------------------------
 
 def run_once(db, now=None):
@@ -189,6 +273,7 @@ def run_once(db, now=None):
                 sig_hits[(lb.get("sensor"), ip, port)].add(a.get("signature", ""))
 
     groups, sessions, n_events = {}, defaultdict(list), 0
+    activity = defaultdict(new_activity)  # per source IP, for AbuseIPDB
     for ts, lb, e in loki_query('{honeypot=~"catchall|cowrie"}', start, end):
         n_events += 1
         sensor, ip = lb.get("sensor"), e.get("src_ip")
@@ -199,11 +284,19 @@ def run_once(db, now=None):
             if not e.get("bytes"):
                 continue  # bare port scan, no payload to judge
             text = base64.b64decode(e["data"]).decode("latin-1")
+            a = activity[ip]
+            a["ports"].add(port); a["flags"] |= set(flags(text)); a["last"] = ts
+            a["http"] |= bool(re.match(r"[A-Z]+ .+ HTTP/", text))  # .+ : injected paths often carry raw spaces
             sigs = sig_hits.get((sensor, ip, e.get("src_port")), set())
         else:
             ev = e.get("eventid", "")
             sessions[(sensor, ip)].append({"name": ev, "start": ts, "end": ts + 10**6,
                                            "attrs": {k: e.get(k) for k in ("session", "username", "password", "input", "url", "hassh")}})
+            a = activity[ip]
+            a["ssh"] |= bool(e.get("hassh"))
+            if ev.startswith("cowrie.login.") or ev == "cowrie.command.input":
+                a["logins" if ev.startswith("cowrie.login.") else "commands"] += 1
+                a["last"] = ts
             if ev != "cowrie.command.input":
                 continue
             text, port, sigs = e.get("input", ""), e.get("dst_port", 22), set()
@@ -270,6 +363,13 @@ def run_once(db, now=None):
     db.execute("insert or replace into meta values ('last', ?)", (end,))
     db.commit()
     print(f"events={n_events} templates_new={len(new)} candidates={len(out)} learning={learning}", flush=True)
+    try:  # after the commit: AbuseIPDB trouble must never roll back or replay a pass
+        sent = report_abuse(db, now, activity)
+        if sent:
+            print(f"abuseipdb: reported {sent} IPs", flush=True)
+    except Exception as e:
+        db.rollback()
+        print(f"abuseipdb failed: {e!r}", flush=True)
     return len(out)
 
 
@@ -278,6 +378,7 @@ def open_db(path):
     db.execute("create table if not exists meta (k text primary key, v)")
     db.execute("create table if not exists templates (hash text primary key, template text, feats text, "
                "first_seen int, sensors text, ips text, novelty real, prio real, has_sig int)")
+    db.execute("create table if not exists reported (ip text primary key, ts int)")
     return db
 
 

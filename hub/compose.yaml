@@ -43,5 +43,8 @@ services:
     environment:
       LEARN_HOURS: ${LEARN_HOURS:-24}
       INTERVAL: ${ANALYZER_INTERVAL:-300}
+      ABUSEIPDB_KEY: ${ABUSEIPDB_KEY:-}  # set in .env to report attacker IPs; empty = off
+      ABUSEIPDB_EXCLUDE: ${ABUSEIPDB_EXCLUDE:-}
+      ABUSEIPDB_DAILY_MAX: ${ABUSEIPDB_DAILY_MAX:-}
     volumes: ["analyzer:/data"]
 volumes: {loki: {}, mimir: {}, tempo: {}, grafana: {}, analyzer: {}}

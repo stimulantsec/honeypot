@@ -48,3 +48,27 @@ assert KNOWN_SIG.search("ET HUNTING Possible Apache log4j RCE Attempt - Any Prot
 assert not KNOWN_SIG.search("ET HUNTING curl User-Agent to Dotted Quad")
 assert not KNOWN_SIG.search("ET WEB_SERVER WebShell Generic - wget http - POST")
 print("ok sigs")
+
+import ipaddress
+
+from analyzer import abuse_reports, new_activity
+
+
+def act(**kw):
+    return {**new_activity(), "last": 1, **kw}
+
+
+reports = abuse_reports({
+    "8.8.8.8": act(logins=3, commands=1, ssh=True),
+    "1.1.1.1": act(ports={8080}, flags={"sqli"}, http=True),
+    "9.9.9.9": act(ports={47111}),
+    "9.9.9.10": act(ssh=True),              # connected, did nothing: not reported
+    "10.0.0.5": act(logins=9),              # private
+    "198.51.100.7": act(logins=9),          # documentation range, not global
+    "4.4.4.4": act(logins=9),               # excluded (our own scanner)
+    None: act(logins=1), "junk": act(logins=1),
+}, exclude=[ipaddress.ip_network("4.4.4.0/24")])
+assert [(ip, cats) for ip, cats, _, _ in reports] == [("1.1.1.1", "15,16,21"), ("8.8.8.8", "15,18,22"), ("9.9.9.9", "14")], reports
+assert reports[1][2] == "Honeypot: 3 login attempts; 1 shell commands", reports[1][2]
+assert reports[0][2] == "Honeypot: payload to tcp/8080 (sqli)", reports[0][2]
+print("ok abuse")

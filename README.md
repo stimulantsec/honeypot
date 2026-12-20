@@ -82,6 +82,17 @@ Each attacker session is also written to Tempo as a trace.
 These are **candidates for a human to triage**, not confirmed zero-days. For the first `LEARN_HOURS` (24) it
 only learns. Tune with `NOVELTY_THRESHOLD`.
 
+## AbuseIPDB reporting
+
+Off by default. Put `ABUSEIPDB_KEY=<key>` in `hub/.env` and the analyzer reports each source IP that logged in
+to or ran commands on cowrie, or sent a payload to the catch-all, to [AbuseIPDB](https://www.abuseipdb.com):
+at most once per IP per 24 h and `ABUSEIPDB_DAILY_MAX` (1000, the free plan's limit) reports a day. Bare port
+scans are not reported. What leaves the hub is the IP, category numbers and a summary such as
+`Honeypot: 14 login attempts; payload to tcp/8080 (shell)`, never payloads, credentials or sensor names.
+
+Set `ABUSEIPDB_EXCLUDE=<cidr>,<cidr>` to the addresses you scan from yourself (e.g. where `test/simulate.sh`
+runs), or you will report them. Private addresses are always skipped.
+
 ## Tests
 
 ```sh

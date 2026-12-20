@@ -66,6 +66,8 @@ test/
 - The only public port on the hub is alloy :4317 with mutual TLS. Grafana binds to 127.0.0.1 (SSH tunnel).
 - `hpctl deploy` assumes a dedicated box: it rewrites `/etc/docker/daemon.json`, moves sshd to port 64295,
   and restricts that port to the deployer's IP (`ADMIN_CIDR` to override). `KEEP_SSH=1` leaves sshd alone.
+- The analyzer's only call outside the hub is to AbuseIPDB, and only when `ABUSEIPDB_KEY` is set: source IP,
+  category numbers and a summary comment. Never payloads, credentials, or anything identifying a sensor.
 - Nothing captured is ever executed. Analyzer output is a triage queue of candidates, not confirmed threats.
 
 ## Common tasks
@@ -76,6 +78,7 @@ test/
   (9000001 is the egress alarm).
 - **Change analyzer tuning**: env vars `NOVELTY_THRESHOLD`, `LEARN_HOURS`, `ANALYZER_INTERVAL` in
   `hub/compose.yaml`. The analyzer stores state in a SQLite DB at `/data/analyzer.db`.
+- **AbuseIPDB reporting**: `ABUSEIPDB_KEY`, `ABUSEIPDB_EXCLUDE` (own CIDRs), `ABUSEIPDB_DAILY_MAX` in `hub/.env`.
 - **Deploy config changes to all sensors**: `./hpctl deploy --all` (reads `./inventory`).
 - **Publish custom service images**: `PUSH=1 ./build-images.sh <tag>` (multi-arch GHCR push). Compose
   reads `HONEYPOT_IMAGE_TAG` and `HONEYPOT_IMAGE_REGISTRY`; update their defaults when cutting a release.
