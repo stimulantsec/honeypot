@@ -23,6 +23,21 @@ groups:
           - refId: C
             datasourceUid: __expr__
             model: {refId: C, type: threshold, expression: A, conditions: [{evaluator: {type: gt, params: [0]}}]}
+      - uid: hp-analyzer
+        title: Analyzer stalled
+        condition: C
+        for: 0s
+        noDataState: Alerting  # stalled for longer than the 24 h the query looks back
+        execErrState: OK
+        annotations: {summary: "The analyzer has not finished a pass for 30 minutes: no novelty alerts until it does. Check its container log for 'run failed'."}
+        data:
+          - refId: A
+            datasourceUid: mimir
+            relativeTimeRange: {from: 600, to: 0}
+            model: {refId: A, instant: true, expr: 'time() - max(max_over_time(timestamp(honeypot_analyzer_events)[24h:1m]))'}
+          - refId: C
+            datasourceUid: __expr__
+            model: {refId: C, type: threshold, expression: A, conditions: [{evaluator: {type: gt, params: [1800]}}]}
       - uid: hp-silent
         title: Sensor silent
         condition: C

@@ -33,6 +33,9 @@ LEARN_S = float(os.environ.get("LEARN_HOURS", "24")) * 3600  # store only, emit 
 INTERVAL = int(os.environ.get("INTERVAL", "300"))
 LAG_NS = 60 * 10**9      # let IDS alerts for a flow arrive before judging it
 CAMPAIGN_S = 3600        # window for the multi-sensor / multi-source boost
+# Loki drops a page over its 32 MB gRPC limit, and the pass then fails forever. The longest line is ~88 KB (64 KB catchall payload in base64).
+PAGE = 300
+MAX_PASS_NS = 3600 * 10**9  # events per pass: after an outage, catch up in steps instead of one huge pass
 EGRESS_SID = 9000001     # sensor/suricata/local.rules
 NS = 10**9
 ABUSE_KEY = os.environ.get("ABUSEIPDB_KEY", "")  # empty: nothing is reported
@@ -153,7 +156,7 @@ def loki_query(q, start, end):
     """Yield (ts_ns, labels, parsed_json_line), oldest first, paging by timestamp."""
     while start < end:
         url = f"{LOKI}/loki/api/v1/query_range?" + urllib.parse.urlencode(
-            {"query": q, "start": start, "end": end, "limit": 5000, "direction": "forward"})
+            {"query": q, "start": start, "end": end, "limit": PAGE, "direction": "forward"})
         rows = sorted(((int(ts), s["stream"], line) for s in json.loads(http(url))["data"]["result"]
                       for ts, line in s["values"]), key=lambda r: r[0])  # labels are dicts: not orderable on a ts tie
         for ts, labels, line in rows:
@@ -161,7 +164,7 @@ def loki_query(q, start, end):
                 yield ts, labels, json.loads(line)
             except ValueError:
                 pass
-        if len(rows) < 5000:
+        if len(rows) < PAGE:
             return
         start = rows[-1][0] + 1
 
@@ -356,13 +359,14 @@ def run_once(db, now=None):
         db.execute("insert into meta values ('started', ?)", (now,))
         meta["started"] = now
     learning = now - int(meta["started"]) < LEARN_S * NS
-    start, end = int(meta.get("last", now - 3600 * NS)), now - LAG_NS
+    start = int(meta.get("last", now - 3600 * NS))
+    end = min(now - LAG_NS, start + MAX_PASS_NS)
     if end <= start:
         return 0
 
     # IDS verdicts: which flows matched a real signature, which sensors saw a decoy try to phone out.
     sig_hits, egress = defaultdict(set), set()
-    for _, lb, e in loki_query('{honeypot="suricata"} |= `"event_type":"alert"`', start - 300 * NS, now):
+    for _, lb, e in loki_query('{honeypot="suricata"} |= `"event_type":"alert"`', start - 300 * NS, end + LAG_NS):
         a = e.get("alert", {})
         if a.get("signature_id") == EGRESS_SID:
             egress.add(lb.get("sensor"))

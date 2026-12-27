@@ -134,3 +134,40 @@ assert [(ip, cats) for ip, cats, _, _ in reports] == [("1.1.1.1", "15,16,21"), (
 assert reports[1][2] == "Honeypot: 3 login attempts; 1 shell commands", reports[1][2]
 assert reports[0][2] == "Honeypot: payload to tcp/8080 (sqli)", reports[0][2]
 print("ok abuse")
+
+# A pass over a backlog: small pages that lose nothing, at most an hour per pass, then back to following real time.
+import base64
+import urllib.parse
+
+from analyzer import LAG_NS, MAX_PASS_NS, NS, PAGE, open_db, run_once
+assert PAGE * 88_000 < 32 << 20  # a page of the largest lines fits Loki's gRPC limit (hub/loki.yaml)
+now = 10**18
+event = json.dumps({"src_ip": "8.8.8.8", "dst_port": 80, "bytes": 1, "data": base64.b64encode(b"x").decode()})
+events = [now - 3 * MAX_PASS_NS + i * NS for i in range(2 * PAGE + 5)]
+queries, metrics = [], []
+
+
+def fake_http(url, body=None):
+    if body is not None:
+        metrics.extend(m for r in body.get("resourceMetrics", []) for m in r["scopeMetrics"][0]["metrics"])
+        return b""
+    q = {k: v[0] for k, v in urllib.parse.parse_qs(urllib.parse.urlsplit(url).query).items()}
+    lo, hi, n = int(q["start"]), int(q["end"]), int(q["limit"])
+    queries.append((q["query"], lo, hi))
+    hits = [] if "suricata" in q["query"] else [[str(t), event] for t in events if lo <= t < hi][:n]
+    return json.dumps({"data": {"result": [{"stream": {"honeypot": "catchall", "sensor": "s1"}, "values": hits}]}}).encode()
+
+
+analyzer.http = fake_http
+db = open_db(":memory:")
+db.execute("insert into meta values ('started', 0), ('last', ?)", (events[0],))
+last = lambda: db.execute("select v from meta where k = 'last'").fetchone()[0]
+run_once(db, now)
+assert last() == events[0] + MAX_PASS_NS
+assert queries[0][1:] == (events[0] - 300 * NS, last() + LAG_NS), queries[0]  # IDS alerts for the same hour, not up to now
+assert len(queries) == 4 and max(hi for _, _, hi in queries[1:]) == last()
+assert [m["gauge"]["dataPoints"][0]["asDouble"] for m in metrics if m["name"] == "honeypot_analyzer_events"] == [len(events)]
+run_once(db, now)
+run_once(db, now)
+assert last() == now - LAG_NS
+print("ok backlog")

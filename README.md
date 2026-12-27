@@ -40,7 +40,7 @@ revocation list, so to revoke one: new `pki/`, `ca-init`, redeploy.
 ## Prebuilt custom images
 
 The analyzer, catchall, and fetcher use prebuilt images from GHCR; third-party images are unchanged. Both
-Compose projects default to tag `0.3.7`. Set `HONEYPOT_IMAGE_TAG` to select another tag, or
+Compose projects default to tag `0.3.8`. Set `HONEYPOT_IMAGE_TAG` to select another tag, or
 `HONEYPOT_IMAGE_REGISTRY` to select a different registry/namespace.
 
 | Component | Repository |
@@ -50,7 +50,7 @@ Compose projects default to tag `0.3.7`. Set `HONEYPOT_IMAGE_TAG` to select anot
 | Sensor fetcher | `ghcr.io/stimulantsec/honeypot-fetcher` |
 
 ```sh
-./build-images.sh 0.3.7         # build the current architecture and load it into Docker
+./build-images.sh 0.3.8         # build the current architecture and load it into Docker
 PUSH=1 ./build-images.sh 0.1.1  # build linux/amd64 + linux/arm64 and push
 ```
 
@@ -91,7 +91,8 @@ Remove the `fetcher` service from `sensor/compose.yaml` if your network policy f
 Payloads matched by a vulnerability-specific IDS signature are treated as known. What is left above the
 threshold goes to `{job="novelty"}` in Loki, ranked; the score rises when the same payload shows up on
 several sensors or sources within an hour, or the sensor also saw a decoy try to connect out.
-Each attacker session is also written to Tempo as a trace.
+Each attacker session is also written to Tempo as a trace. A pass covers at most an hour of events, so after an outage
+it catches up about an hour every 5 min; the `Analyzer stalled` rule fires when no pass has finished for 30 min.
 
 Novelty alone does not alert: any scanner gets it for free with a random token. A candidate is pushed with
 `alert="true"`, which is what the Grafana rule fires on, only if it also carries an exploit-primitive flag or was seen
